@@ -11,9 +11,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.database import get_async_session
+from ..core.security import is_session_active
 from ..models.permission import Permission, RolePermission, UserPermission
 from ..models.role import Role
-from ..models.user import User, UserRole
+from ..models.user import User, UserRole, UserStatus
 from ..schemas.auth import LoginRequest, LoginResponse, RegisterRequest
 from ..schemas.user import UserCreate, UserResponse
 from ..services.auth import AuthService
@@ -27,6 +28,7 @@ from ..utils.error_responses import (
     bad_request_error,
     internal_server_error,
     locked_error,
+    mfa_required_error,
     unauthorized_error,
 )
 from ..utils.ip import IPUtils
@@ -162,7 +164,14 @@ async def get_current_user(
     if not user:
         raise unauthorized_error("用户不存在")
 
-    # 直接返回用户对象
+    # 账号状态：禁用/删除/锁定后旧令牌立即失效，不能只靠令牌过期时间。
+    if user.status != UserStatus.ACTIVE:
+        raise unauthorized_error("用户账户不可用")
+
+    # 会话状态：登出后旧令牌立即失效（令牌须携带会话 sid）。
+    if not await is_session_active(session, user, payload.get("sid")):
+        raise unauthorized_error("会话已失效，请重新登录")
+
     return user
 
 
@@ -183,6 +192,7 @@ async def login(
             client_ip=client_ip,
             user_agent=user_agent,
             remember_me=request.remember_me,
+            mfa_code=request.mfa_code,
         )
 
         if not result["success"]:
@@ -190,6 +200,10 @@ async def login(
             # 其余失败（用户不存在/密码错误/其他非 ACTIVE 状态）仍返回 401。
             if result.get("error_code") == "ACCOUNT_LOCKED":
                 raise locked_error(result["message"], "登录验证失败")
+            # MFA 账号密码正确但未提交二次验证码：返回带 MFA_REQUIRED
+            # 错误码的 401，客户端据此提示输入验证码，而不是当作密码错误。
+            if result.get("error_code") == "MFA_REQUIRED":
+                raise mfa_required_error(result["message"], "登录验证失败")
             raise unauthorized_error(result["message"], "登录验证失败")
 
         return LoginResponse(
@@ -245,15 +259,28 @@ async def refresh_token(
 async def logout(
     current_user: User = Depends(get_current_user),
     auth_service: AuthService = Depends(get_auth_service),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    all_devices: bool = False,
 ):
-    """用户登出"""
+    """用户登出。
+
+    默认只撤销本次登录的会话（从当前令牌取 sid）；all_devices=true 时
+    撤销该账号全部会话。原先调用 logout 时未传会话标识，实际什么会话
+    都没撤销，登出只是表面成功。
+    """
     if not current_user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录用户"
         )
 
     try:
-        await auth_service.logout(current_user.id)
+        session_id = None
+        if credentials:
+            payload = jwt_service.verify_token(credentials.credentials)
+            session_id = payload.get("sid") if payload else None
+        await auth_service.logout(
+            current_user.id, session_id=session_id, all_devices=all_devices
+        )
         return {"message": "登出成功"}
 
     except Exception as e:

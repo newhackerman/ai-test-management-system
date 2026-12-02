@@ -6,6 +6,7 @@ import asyncio
 import datetime
 import html
 import logging
+import uuid
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlencode
 
@@ -13,6 +14,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import get_settings
+from ..core.security import is_session_active
 from ..models.audit import AuditAction, AuditLog, AuditResult
 from ..models.user import User, UserSession, UserStatus
 from ..utils.jwt import jwt_service
@@ -38,6 +40,7 @@ class AuthService:
         client_ip: str,
         user_agent: str,
         remember_me: bool = False,
+        mfa_code: Optional[str] = None,
     ) -> Dict[str, Any]:
         """用户登录"""
         # 查找用户
@@ -100,12 +103,46 @@ class AuthService:
         # 重置失败次数
         await self._reset_failed_login_attempts(user)
 
+        # MFA 二次验证：已启用 MFA 的账号仅凭密码不能取得完整令牌。
+        # 未提交验证码时返回 MFA_REQUIRED（路由层映射为 401），提交后校验
+        # TOTP 或备用代码，错误时同样拒绝发令牌。
+        if user.mfa_enabled:
+            if not mfa_code:
+                return {
+                    "success": False,
+                    "message": "需要二次验证",
+                    "error_code": "MFA_REQUIRED",
+                }
+            from .mfa_service import MFAService
+
+            mfa_service = MFAService(self.db)
+            if not await mfa_service.verify_mfa_token(user.id, mfa_code):
+                await self._log_login_attempt(
+                    user.id,
+                    username,
+                    client_ip,
+                    user_agent,
+                    AuditResult.FAILURE,
+                    "二次验证码错误",
+                )
+                return {"success": False, "message": "二次验证码错误"}
+
+        # 生成会话标识：写入令牌与会话记录，登出/禁用时凭它撤销会话。
+        # 注意不要把令牌本身存为会话标识（旧做法），否则刷新后换发的新令牌
+        # 无法对应同一会话。
+        session_id = str(uuid.uuid4())
+
         # 生成令牌
-        tokens = self.create_tokens(user)
+        tokens = self.create_tokens(user, session_id)
 
         # 创建会话
         session = await self.create_user_session(
-            user, tokens["access_token"], tokens["refresh_token"], client_ip, user_agent
+            user,
+            tokens["access_token"],
+            tokens["refresh_token"],
+            client_ip,
+            user_agent,
+            session_id=session_id,
         )
 
         # 记录成功登录
@@ -146,8 +183,17 @@ class AuthService:
         if not user or user.status != UserStatus.ACTIVE:
             return {"success": False, "message": "用户不存在或已禁用"}
 
-        # 生成新的访问令牌
-        new_access_token = jwt_service.create_access_token({"sub": str(user.id)})
+        # 会话必须仍有效：登出后刷新令牌随会话一同失效。注意只校验会话的
+        # 激活态，不校验会话行的 expires_at——刷新令牌有效期（7 天）长于
+        # 会话行超时（60 分钟），按 expires_at 校验会破坏正常刷新。
+        session_id = payload.get("sid")
+        if not await is_session_active(self.db, user, session_id):
+            return {"success": False, "message": "会话已失效，请重新登录"}
+
+        # 生成新的访问令牌（沿用同一会话 sid，旧令牌随访问令牌过期而失效）
+        new_access_token = jwt_service.create_access_token(
+            {"sub": str(user.id), "sid": session_id}
+        )
 
         return {"success": True, "access_token": new_access_token}
 
@@ -179,18 +225,31 @@ class AuthService:
 
         return {"success": True, "message": "登出成功"}
 
-    def create_tokens(self, user: User) -> Dict[str, str]:
-        """创建JWT令牌"""
+    def create_tokens(
+        self, user: User, session_id: Optional[str] = None
+    ) -> Dict[str, str]:
+        """创建JWT令牌。
+
+        session_id 会写入访问令牌与刷新令牌的 sid 声明，与会话记录的
+        session_token 对应；登出/禁用时撤销该会话，旧令牌立即失效。
+        未传入时自动生成（SSO 等调用方随后须用返回的 session_id 建会话）。
+        """
+        session_id = session_id or str(uuid.uuid4())
         # 生成访问令牌
-        access_token = jwt_service.create_access_token({"sub": str(user.id)})
+        access_token = jwt_service.create_access_token(
+            {"sub": str(user.id), "sid": session_id}
+        )
 
         # 生成刷新令牌
-        refresh_token = jwt_service.create_refresh_token({"sub": str(user.id)})
+        refresh_token = jwt_service.create_refresh_token(
+            {"sub": str(user.id), "sid": session_id}
+        )
 
         return {
             "access_token": access_token,
             "refresh_token": refresh_token,
             "token_type": "bearer",
+            "session_id": session_id,
         }
 
     async def create_user_session(
@@ -201,8 +260,14 @@ class AuthService:
         ip_address: str,
         user_agent: str,
         device_info: Optional[Dict[str, Any]] = None,
+        session_id: Optional[str] = None,
     ) -> UserSession:
-        """创建用户会话"""
+        """创建用户会话。
+
+        session_token 存会话标识 sid（与令牌的 sid 声明对应），不再存令牌
+        本身：刷新换发新令牌后同一会话仍可对应，登出时按 sid 撤销。
+        未传入时自动生成。
+        """
         # 计算会话过期时间
         expires_at = datetime.datetime.utcnow() + datetime.timedelta(
             minutes=settings.SESSION_TIMEOUT_MINUTES
@@ -211,7 +276,7 @@ class AuthService:
         # 创建会话
         session = UserSession(
             user_id=user.id,
-            session_token=access_token,
+            session_token=session_id or str(uuid.uuid4()),
             refresh_token=refresh_token,
             ip_address=ip_address,
             user_agent=user_agent,

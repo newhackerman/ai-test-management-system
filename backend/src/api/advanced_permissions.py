@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from ..core.auth import get_current_user
 from ..models.user import User
 from ..schemas.base import ApiResponse
+from ..services.auth_dependencies import get_current_superuser
 from ..services.advanced_permissions import (
     AdvancedPermissionManager,
     PermissionContext,
@@ -122,9 +123,10 @@ async def check_advanced_permission(
 
 @router.post("/temporary/grant", response_model=ApiResponse[Dict[str, Any]])
 async def grant_temporary_permission(
-    request: TemporaryPermissionRequest, current_user: User = Depends(get_current_user)
+    request: TemporaryPermissionRequest,
+    current_user: User = Depends(get_current_superuser),
 ):
-    """授予临时权限"""
+    """授予临时权限（仅超级管理员：普通认证用户此前可任意授予，含给自己授 ADMIN）。"""
     try:
         permission_manager = AdvancedPermissionManager()
 
@@ -158,9 +160,10 @@ async def grant_temporary_permission(
 
 @router.post("/scheduled/create", response_model=ApiResponse[Dict[str, Any]])
 async def create_scheduled_permission(
-    request: ScheduledPermissionRequest, current_user: User = Depends(get_current_user)
+    request: ScheduledPermissionRequest,
+    current_user: User = Depends(get_current_superuser),
 ):
-    """创建定时权限"""
+    """创建定时权限（仅超级管理员，与临时授予同一缺失授权问题）。"""
     try:
         # 这里应该插入到数据库
         # db = next(get_db())
@@ -183,9 +186,10 @@ async def create_scheduled_permission(
 
 @router.post("/row-level/configure", response_model=ApiResponse[Dict[str, Any]])
 async def configure_row_level_permission(
-    request: RowLevelPermissionRequest, current_user: User = Depends(get_current_user)
+    request: RowLevelPermissionRequest,
+    current_user: User = Depends(get_current_superuser),
 ):
-    """配置行级权限"""
+    """配置行级权限（仅超级管理员，与临时授予同一缺失授权问题）。"""
     try:
         # 这里应该插入到数据库
         # db = next(get_db())
@@ -213,9 +217,9 @@ async def configure_row_level_permission(
 @router.post("/column-level/configure", response_model=ApiResponse[Dict[str, Any]])
 async def configure_column_level_permission(
     request: ColumnLevelPermissionRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_superuser),
 ):
-    """配置列级权限"""
+    """配置列级权限（仅超级管理员，与临时授予同一缺失授权问题）。"""
     try:
         # 这里应该插入到数据库
         # db = next(get_db())
@@ -344,9 +348,9 @@ async def revoke_permission(
     user_id: int,
     permission_type: str,
     permission_id: Optional[str] = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_superuser),
 ):
-    """撤销权限"""
+    """撤销权限（仅超级管理员，与临时授予同一缺失授权问题）。"""
     try:
         permission_manager = AdvancedPermissionManager()
 

@@ -16,6 +16,9 @@ class LoginRequest(BaseModel):
     remember_me: bool = Field(default=False, description="是否记住我")
     captcha: Optional[str] = Field(None, description="验证码")
     captcha_key: Optional[str] = Field(None, description="验证码key")
+    mfa_code: Optional[str] = Field(
+        None, description="MFA 二次验证码（6 位 TOTP 或 8 位备用代码）；仅 MFA 账号需要"
+    )
 
 
 class LoginResponse(BaseModel):

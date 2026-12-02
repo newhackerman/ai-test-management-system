@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.database import get_db_session
+from ..core.security import is_session_active
 from ..models.user import User, UserStatus
 from ..utils.jwt import jwt_service
 
@@ -58,6 +59,14 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="用户账户不可用",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # 会话须仍有效（登出后旧令牌立即失效）
+    if not await is_session_active(db, user, payload.get("sid")):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="会话已失效，请重新登录",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
