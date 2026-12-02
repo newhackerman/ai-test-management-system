@@ -24,6 +24,7 @@ D-500-1 (refresh after commit + response-model fix), and the fixture
 now asserts the 201.
 """
 
+from datetime import datetime, timedelta
 import json
 import uuid
 
@@ -35,8 +36,15 @@ from config import BASE_URL
 
 pytestmark = pytest.mark.integration
 
-MEETING_START = "2026-12-01T10:00:00"
-MEETING_END = "2026-12-01T11:00:00"
+# Dates are generated relative to "now": the backend rejects meetings
+# scheduled in the past, so a hardcoded date goes stale (2026-12-01
+# expired on 2026-12-02 and broke 81 tests). Start/end stay on the
+# same future day, 10:00-11:00.
+_MEETING_DAY = (datetime.now() + timedelta(days=1)).replace(
+    hour=10, minute=0, second=0, microsecond=0
+)
+MEETING_START = _MEETING_DAY.isoformat()
+MEETING_END = (_MEETING_DAY + timedelta(hours=1)).isoformat()
 PASSWORD = "TEST@test1"
 
 

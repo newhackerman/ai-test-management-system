@@ -10,6 +10,7 @@ the new meeting_tasks table (Task has no meeting_id column), so the
 read side (GET tasks / GET progress) is asserted too.
 """
 
+from datetime import datetime, timedelta
 import uuid
 
 import pytest
@@ -19,9 +20,23 @@ from config import BASE_URL
 
 pytestmark = pytest.mark.integration
 
-MEETING_START = "2026-12-01T10:00:00"
-MEETING_END = "2026-12-01T11:00:00"
-MILESTONE_DATE = "2026-12-01"
+# Dates are generated relative to "now": the backend rejects meetings
+# scheduled in the past, so a hardcoded date goes stale (2026-12-01
+# expired on 2026-12-02 and broke 81 tests). Start/end stay on the
+# same future day, 10:00-11:00.
+_MEETING_DAY = (datetime.now() + timedelta(days=1)).replace(
+    hour=10, minute=0, second=0, microsecond=0
+)
+MEETING_START = _MEETING_DAY.isoformat()
+MEETING_END = (_MEETING_DAY + timedelta(hours=1)).isoformat()
+MILESTONE_DATE = _MEETING_DAY.date().isoformat()
+# Override times for the config-override test: a different future
+# day, 14:00-15:30, so it stays distinct from the default meeting.
+_OVERRIDE_DAY = (datetime.now() + timedelta(days=2)).replace(
+    hour=14, minute=0, second=0, microsecond=0
+)
+OVERRIDE_START = _OVERRIDE_DAY.isoformat()
+OVERRIDE_END = (_OVERRIDE_DAY + timedelta(hours=1, minutes=30)).isoformat()
 PASSWORD = "SecTest123!"
 
 
@@ -168,7 +183,7 @@ def test_milestone_meeting_defaults(api, project):
     assert body["title"] == f"{milestone['milestone_name']}评审会议"
     assert body["meeting_type"] == "PROGRESS_SYNC"
     assert body["project_id"] == project["id"]
-    assert body["scheduled_start_time"].startswith("2026-12-01T10:00")
+    assert body["scheduled_start_time"].startswith(f"{MILESTONE_DATE}T10:00")
     assert body["meeting_code"]
 
 
@@ -179,15 +194,15 @@ def test_milestone_meeting_config_override(api, project):
         json={
             "title": "定制评审会",
             "meeting_type": "TEST_REVIEW",
-            "scheduled_start_time": "2026-12-02T14:00:00",
-            "scheduled_end_time": "2026-12-02T15:30:00",
+            "scheduled_start_time": OVERRIDE_START,
+            "scheduled_end_time": OVERRIDE_END,
         },
     )
     assert resp.status_code == 200, resp.text[:300]
     body = resp.json()
     assert body["title"] == "定制评审会"
     assert body["meeting_type"] == "TEST_REVIEW"
-    assert body["scheduled_start_time"].startswith("2026-12-02T14:00")
+    assert body["scheduled_start_time"].startswith(OVERRIDE_START[:16])
 
 
 def test_milestone_meeting_unknown_milestone(api, project):

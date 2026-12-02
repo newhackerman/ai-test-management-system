@@ -1,8 +1,14 @@
 """Risk CRUD + validation + boundary tests."""
+from datetime import datetime, timedelta
+
 import pytest
 
 import factories
 from assertions import assert_status
+
+# Target resolution date must be in the future (backend rejects past
+# dates); a hardcoded date goes stale, as 2026-12-01 did on 2026-12-02.
+RISK_TARGET_DATE = (datetime.now() + timedelta(days=1)).date().isoformat()
 
 
 @pytest.mark.crud
@@ -20,7 +26,7 @@ def test_create_risk_with_full_mitigation(api, project, make_risk):
         project["id"],
         mitigation_plan="增加测试人力，每日站会跟踪",
         contingency_plan="延期上线并通知干系人",
-        target_resolution_date="2026-12-01",
+        target_resolution_date=RISK_TARGET_DATE,
     )
     assert risk["mitigation_plan"] == "增加测试人力，每日站会跟踪"
 
