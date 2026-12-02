@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "AI测试管理系统 - 前端项目",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
