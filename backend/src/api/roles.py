@@ -139,7 +139,8 @@ async def _ensure_role_exists(db: AsyncSession, role_id: int) -> Dict[str, Any]:
 async def _get_role_permissions(db: AsyncSession, role_id: int) -> List[Dict[str, Any]]:
     result = await db.execute(
         text("""
-            SELECT p.id, p.code, p.name, p.description, p.module, p.type,
+            SELECT p.id, p.code, p.name, p.description, p.module,
+                   p.permission_type AS type,
                    p.resource, p.action, p.is_system_permission, p.is_active,
                    p.sort_order, p.parent_id, p.created_at, p.updated_at
             FROM permissions p
@@ -381,7 +382,8 @@ async def get_permission_catalog(
     db: AsyncSession = Depends(get_async_session),
 ):
     result = await db.execute(text("""
-            SELECT id, code, name, description, module, type, resource, action,
+            SELECT id, code, name, description, module, permission_type AS type,
+                   resource, action,
                    is_system_permission, is_active, sort_order, parent_id,
                    created_at, updated_at
             FROM permissions
@@ -418,6 +420,9 @@ async def create_role(
     description = role_data.get("description") or ""
     is_active = bool(role_data.get("is_active", True))
     priority = int(role_data.get("priority") or 0)
+    # roles.level 为 NOT NULL 且无 DB 默认值（模型 default 仅 Python 侧生效），
+    # 原生 INSERT 必须显式写入，否则 MySQL 1364 报错。
+    level = int(role_data.get("level") or 1)
     sort_order = int(role_data.get("sort_order", role_data.get("sort", 0)) or 0)
     permission_ids = _normalize_permission_ids(role_data)
 
@@ -442,9 +447,11 @@ async def create_role(
         text("""
             INSERT INTO roles
                 (name, code, description, is_system_role, is_active, priority, sort_order,
+                 level, inherit_parent_permissions, permission_policy, data_scope,
                  created_at, updated_at, created_by, updated_by)
             VALUES
                 (:name, :code, :description, 0, :is_active, :priority, :sort_order,
+                 :level, 1, 'merge', 'all',
                  NOW(), NOW(), :user_id, :user_id)
             """),
         {
@@ -454,6 +461,7 @@ async def create_role(
             "is_active": is_active,
             "priority": priority,
             "sort_order": sort_order,
+            "level": level,
             "user_id": getattr(current_user, "id", None),
         },
     )

@@ -295,12 +295,14 @@ class RequirementRepository(BaseRepository[Requirement], IRequirementRepository)
             or "desc"
         )
 
-        if hasattr(Requirement, order_by):
-            order_attr = getattr(Requirement, order_by)
-            if order_direction.lower() == "asc":
-                query = query.order_by(asc(order_attr))
-            else:
-                query = query.order_by(desc(order_attr))
+        # sort_by 白名单：仅真实列可排序，非法值回落默认（防 __class__/关系属性 500）
+        if order_by not in Requirement.__table__.columns:
+            order_by = "created_at"
+        order_attr = getattr(Requirement, order_by)
+        if order_direction.lower() == "asc":
+            query = query.order_by(asc(order_attr))
+        else:
+            query = query.order_by(desc(order_attr))
 
         # 分页
         skip = search_params.get("skip", 0)

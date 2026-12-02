@@ -37,7 +37,9 @@ class Role(BaseModel):
     parent_id = Column(
         BigInteger, ForeignKey("roles.id"), nullable=True, comment="父角色ID"
     )
-    level = Column(Integer, default=1, nullable=False, comment="角色层级")
+    level = Column(
+        Integer, default=1, server_default="1", nullable=False, comment="角色层级"
+    )
     path = Column(String(500), nullable=True, comment="角色路径")
     sort_order = Column(Integer, default=0, nullable=False, comment="排序顺序")
 
@@ -51,11 +53,13 @@ class Role(BaseModel):
 
     # 权限继承配置
     inherit_parent_permissions = Column(
-        Boolean, default=True, nullable=False, comment="是否继承父角色权限"
+        Boolean, default=True, server_default="1", nullable=False,
+        comment="是否继承父角色权限",
     )
     permission_policy = Column(
         String(20),
         default="merge",
+        server_default="merge",
         nullable=False,
         comment="权限策略: merge, override, deny",
     )
@@ -64,6 +68,7 @@ class Role(BaseModel):
     data_scope = Column(
         String(20),
         default="all",
+        server_default="all",
         nullable=False,
         comment="数据范围: all, dept, self, custom",
     )

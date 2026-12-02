@@ -233,7 +233,12 @@ class RiskService:
 
         # 排序
         if query.sort_by:
-            sort_column = getattr(ProjectRisk, query.sort_by, None)
+            # sort_by 白名单：仅真实列可排序，非法值不排序（防 __class__/关系属性 500）
+            sort_column = (
+                getattr(ProjectRisk, query.sort_by)
+                if query.sort_by in ProjectRisk.__table__.columns
+                else None
+            )
             if sort_column:
                 if query.sort_order == "desc":
                     base_query = base_query.order_by(desc(sort_column))
