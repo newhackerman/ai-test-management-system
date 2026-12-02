@@ -3,8 +3,15 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [react()],
+  ...(command === 'build'
+    ? {
+        esbuild: {
+          drop: ['console'],
+        },
+      }
+    : {}),
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -27,7 +34,7 @@ export default defineConfig({
         },
       },
     },
-    sourcemap: true,
+    sourcemap: false,
     minify: 'esbuild',
   },
   server: {
@@ -57,4 +64,4 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version),
   },
-})
+}))
