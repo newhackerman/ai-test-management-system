@@ -250,7 +250,7 @@ npm run test src/test/auth-integration.test.ts
 ### 环境变量
 
 ```env
-VITE_API_URL=http://localhost:8000
+VITE_API_BASE_URL=http://localhost:8000
 VITE_WS_URL=ws://localhost:8000
 ```
 
@@ -258,7 +258,7 @@ VITE_WS_URL=ws://localhost:8000
 
 ```typescript
 const apiClient = new ApiClient({
-  baseURL: import.meta.env.VITE_API_URL,
+  baseURL: import.meta.env.VITE_API_BASE_URL,
   timeout: 30000,
   retries: 2
 })
