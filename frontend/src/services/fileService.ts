@@ -1,6 +1,17 @@
 // 文件服务
 import { api } from './api'
 
+/** 会议文件上传允许的扩展名（带点），与后端 MeetingService
+ * ALLOWED_UPLOAD_EXTENSIONS 保持一致。后端是最终防线（会以 400 拒绝
+ * 不允许的类型）；前端用同一份表在上传前拦截，给用户即时反馈。
+ * 之前这里默认是 ['*']，等于前端不校验类型。 */
+export const ALLOWED_UPLOAD_EXTENSIONS = [
+  '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.md',
+  '.jpg', '.jpeg', '.png', '.gif', '.svg', '.bmp', '.webp',
+  '.mp4', '.avi', '.mov', '.mkv', '.webm',
+  '.zip', '.rar', '.7z', '.tar', '.gz',
+]
+
 export interface SharedFile {
   id: string
   name: string
