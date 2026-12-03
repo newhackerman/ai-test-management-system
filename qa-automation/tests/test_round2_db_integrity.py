@@ -30,8 +30,13 @@ pytestmark = pytest.mark.db
 
 def _db_conn():
     """Direct MySQL connection, same pattern as test_security._db_conn.
-    Reads backend/.env; never prints credentials."""
+    Reads backend/.env; never prints credentials.
+
+    Local .env defines MYSQL_USER/MYSQL_PASSWORD/MYSQL_DATABASE; the CI
+    .env only defines DATABASE_URL, so fall back to parsing that (the
+    same URL the backend itself connects with)."""
     import pymysql
+    from urllib.parse import unquote, urlparse
 
     env_path = os.path.join(os.path.dirname(__file__), "..", "..", "backend", ".env")
     env = {}
@@ -39,11 +44,31 @@ def _db_conn():
         if "=" in line:
             k, v = line.strip().split("=", 1)
             env[k] = v.strip("\"'")
+    host = "127.0.0.1"
+    port = int(env.get("MYSQL_PORT") or 3306)
+    user = env.get("MYSQL_USER")
+    password = env.get("MYSQL_PASSWORD")
+    database = env.get("MYSQL_DATABASE")
+    if not (user and password and database):
+        url = urlparse(env.get("DATABASE_URL", ""))
+        user = user or unquote(url.username or "")
+        password = password or unquote(url.password or "")
+        database = database or url.path.lstrip("/")
+        if url.hostname and url.hostname != "localhost":
+            host = url.hostname
+        if url.port:
+            port = url.port
+    if not (user and password and database):
+        raise RuntimeError(
+            "backend/.env must define MYSQL_USER/MYSQL_PASSWORD/"
+            "MYSQL_DATABASE or DATABASE_URL for direct-DB tests"
+        )
     return pymysql.connect(
-        host="127.0.0.1",
-        user=env.get("MYSQL_USER"),
-        password=env.get("MYSQL_PASSWORD"),
-        database=env.get("MYSQL_DATABASE"),
+        host=host,
+        port=port,
+        user=user,
+        password=password,
+        database=database,
     )
 
 
