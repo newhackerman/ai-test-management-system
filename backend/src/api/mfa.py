@@ -8,12 +8,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..core.database import get_async_db
+from ..core.database import get_db_session
 from ..models.user import User
+from ..services.auth_dependencies import get_current_active_user
 from ..services.mfa_service import MFAService
-from ..utils.auth import get_current_active_user
 
-router = APIRouter(prefix="/api/v1/auth/mfa", tags=["多因素认证"])
+# 原先从不存在的 ..utils.auth 导入 get_current_active_user、从不存在的
+# get_async_db 取会话，导致整个模块无法导入、路由从未挂载，MFA 功能
+# 实际不可用。修正后挂载到 api_router，前缀改为 /auth/mfa。
+router = APIRouter(prefix="/auth/mfa", tags=["多因素认证"])
 
 
 class MFASetupRequest(BaseModel):
@@ -68,7 +71,7 @@ class MFAStatusResponse(BaseModel):
 @router.get("/status", response_model=MFAStatusResponse, summary="获取MFA状态")
 async def get_mfa_status(
     current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_session),
 ):
     """获取当前用户的MFA状态"""
     import json
@@ -90,7 +93,7 @@ async def get_mfa_status(
 @router.post("/setup", response_model=MFASetupResponse, summary="设置MFA")
 async def setup_mfa(
     current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_session),
 ):
     """为当前用户设置MFA"""
     if current_user.mfa_enabled:
@@ -109,7 +112,7 @@ async def setup_mfa(
 async def enable_mfa(
     request: MFAEnableRequest,
     current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_session),
 ):
     """启用MFA"""
     if current_user.mfa_enabled:
@@ -130,7 +133,7 @@ async def enable_mfa(
 async def disable_mfa(
     request: MFADisableRequest,
     current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_session),
 ):
     """禁用MFA"""
     if not current_user.mfa_enabled:
@@ -151,7 +154,7 @@ async def disable_mfa(
 async def verify_mfa_token(
     request: MFAVerifyRequest,
     current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_session),
 ):
     """验证MFA令牌"""
     if not current_user.mfa_enabled:
@@ -168,7 +171,7 @@ async def verify_mfa_token(
 async def regenerate_backup_codes(
     request: RegenerateBackupCodesRequest,
     current_user: User = Depends(get_current_active_user),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_session),
 ):
     """重新生成备用代码"""
     if not current_user.mfa_enabled:

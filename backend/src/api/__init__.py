@@ -11,6 +11,7 @@ from .auth_permissions import router as auth_permissions_router
 from .config import router as config_router
 from .config_import_export import router as import_export_router
 from .dashboard import router as dashboard_router
+from .mfa import router as mfa_router
 from .permissions import router as permissions_router
 from .roles import router as roles_router
 from .settings import router as settings_router
@@ -43,6 +44,9 @@ def register_router_with_config(router, route_name: str):
 
 # 注册认证路由
 register_router_with_config(auth_router, "auth")
+
+# 注册多因素认证路由（前缀 /auth/mfa；此前模块因导入错误从未挂载）
+api_router.include_router(mfa_router)
 
 # 注册认证权限路由
 register_router_with_config(auth_permissions_router, "auth_permissions")

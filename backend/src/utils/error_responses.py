@@ -46,6 +46,17 @@ def unauthorized_error(
     )
 
 
+def mfa_required_error(
+    message: str = "需要二次验证", detail: Optional[str] = None
+) -> APIError:
+    """401 需要 MFA 二次验证：密码正确，但账号启用了 MFA，须提交二次验证码
+    （6 位 TOTP 或 8 位备用代码）才能取得完整令牌。客户端据 error_code
+    字段分支提示用户输入验证码，而不是当作密码错误。"""
+    return APIError(
+        status_code=401, message=message, detail=detail, error_code="MFA_REQUIRED"
+    )
+
+
 def locked_error(
     message: str = "用户账户不可用", detail: Optional[str] = None
 ) -> APIError:

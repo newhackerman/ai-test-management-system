@@ -305,14 +305,15 @@ async def global_exception_handler(request: Request, exc: Exception):
     if isinstance(exc, HTTPException):
         raise exc
     """全局异常处理"""
-    logger.error(f"未处理的异常: {exc}")
-    traceback.print_exc()
+    # 异常详情（含 SQL 与参数）只记服务端日志，绝不回吐客户端，
+    # 即使 DEBUG 打开也一样，避免信息泄露。
+    logger.exception(f"未处理的异常: {exc}")
     return JSONResponse(
         status_code=500,
         content={
             "code": 500,
             "message": "服务器内部错误",
-            "detail": str(exc) if settings.DEBUG else None,
+            "detail": None,
         },
     )
 

@@ -1,6 +1,6 @@
 // 文件共享自定义Hook
 import { useState, useCallback, useEffect } from 'react'
-import { fileService, type SharedFile, type FileUploadOptions } from '@/services/fileService'
+import { ALLOWED_UPLOAD_EXTENSIONS, fileService, type SharedFile, type FileUploadOptions } from '@/services/fileService'
 
 interface UseFileShareOptions {
   meetingId?: number
@@ -18,7 +18,7 @@ export const useFileShare = (options: UseFileShareOptions = {}) => {
   const {
     meetingId,
     maxFileSize = 100,
-    allowedTypes = ['*'],
+    allowedTypes = ALLOWED_UPLOAD_EXTENSIONS,
     autoRefresh = false,
     refreshInterval = 30000
   } = options

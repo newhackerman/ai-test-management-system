@@ -64,7 +64,13 @@ def sec_user(api):
     user_id = user.get("id") or user.get("user", {}).get("id")
     assert user_id, f"setup: no id in {resp.text[:200]}"
     client = ApiClient(BASE_URL)
-    token = client.login(username, SEC_PASSWORD)
+    resp = client.login(username, SEC_PASSWORD)
+    assert resp.status_code == 200, f"setup: sec user login failed: {resp.status_code}"
+    # NOTE: ApiClient.login() returns the Response, not the token string.
+    # Storing the Response here used to make test_logout_invalidates_token
+    # pass vacuously (a garbage "Bearer <Response [200 OK]>" header 401s
+    # whether or not logout works). Always take the real token.
+    token = client.access_token
     assert token, "setup: sec user login failed"
     yield {"id": user_id, "username": username, "client": client, "token": token}
     client.close() if hasattr(client, "close") else None
@@ -79,6 +85,157 @@ def _raw(method: str, url: str, **kw):
     """One-off httpx call that never routes through the sandbox proxy."""
     with httpx.Client(trust_env=False, timeout=15) as client:
         return getattr(client, method)(url, **kw)
+
+
+def _db_conn():
+    """Direct MySQL connection for test-only user flag manipulation (MFA
+    on/off, account status). Reads backend/.env like _read_app_secret;
+    never prints credentials. Only touches users created by these tests.
+
+    Local .env defines MYSQL_USER/MYSQL_PASSWORD/MYSQL_DATABASE; the CI
+    .env only defines DATABASE_URL, so fall back to parsing that (the
+    same URL the backend itself connects with)."""
+    import pymysql
+    from urllib.parse import unquote, urlparse
+
+    env_path = os.path.join(os.path.dirname(__file__), "..", "..", "backend", ".env")
+    env = {}
+    for line in open(env_path):
+        if "=" in line:
+            k, v = line.strip().split("=", 1)
+            env[k] = v.strip("\"'")
+    host = "127.0.0.1"
+    port = int(env.get("MYSQL_PORT") or 3306)
+    user = env.get("MYSQL_USER")
+    password = env.get("MYSQL_PASSWORD")
+    database = env.get("MYSQL_DATABASE")
+    if not (user and password and database):
+        url = urlparse(env.get("DATABASE_URL", ""))
+        user = user or unquote(url.username or "")
+        password = password or unquote(url.password or "")
+        database = database or url.path.lstrip("/")
+        if url.hostname and url.hostname != "localhost":
+            host = url.hostname
+        if url.port:
+            port = url.port
+    if not (user and password and database):
+        raise RuntimeError(
+            "backend/.env must define MYSQL_USER/MYSQL_PASSWORD/"
+            "MYSQL_DATABASE or DATABASE_URL for direct-DB tests"
+        )
+    return pymysql.connect(
+        host=host,
+        port=port,
+        user=user,
+        password=password,
+        database=database,
+    )
+
+
+_MFA_TEST_SECRET = "JBSWY3DPEHPK3PXP"  # standard TOTP test-vector secret
+
+
+def _set_user_mfa(user_id: int, enabled: bool) -> None:
+    conn = _db_conn()
+    try:
+        with conn.cursor() as cur:
+            if enabled:
+                cur.execute(
+                    "UPDATE users SET mfa_enabled=1, mfa_secret=%s, "
+                    "mfa_backup_codes=%s WHERE id=%s",
+                    (_MFA_TEST_SECRET, json.dumps(["12345678"]), user_id),
+                )
+            else:
+                cur.execute(
+                    "UPDATE users SET mfa_enabled=0, mfa_secret=NULL, "
+                    "mfa_backup_codes=NULL WHERE id=%s",
+                    (user_id,),
+                )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _set_user_status(user_id: int, status: str) -> None:
+    conn = _db_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET status=%s WHERE id=%s", (status, user_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _current_totp() -> str:
+    import pyotp
+
+    return pyotp.TOTP(_MFA_TEST_SECRET).now()
+
+
+@pytest.fixture()
+def plain_user(api):
+    """Function-scoped plain user with a live token; deleted afterwards.
+    Independent of the module-scoped sec_user (which the brute-force test
+    locks), so tests that need a fresh login use this one."""
+    username = f"plain-user-{uuid.uuid4().hex[:8]}"
+    resp = api.post(
+        "/api/v1/users",
+        json={
+            "username": username,
+            "email": f"{username}@example.com",
+            "password": SEC_PASSWORD,
+        },
+    )
+    assert resp.status_code in (200, 201), (
+        f"setup: create user failed: {resp.text[:300]}"
+    )
+    user = resp.json()
+    user_id = user.get("id") or user.get("user", {}).get("id")
+    assert user_id, f"setup: no id in {resp.text[:200]}"
+    client = ApiClient(BASE_URL)
+    login = client.login(username, SEC_PASSWORD)
+    assert login.status_code == 200, (
+        f"setup: plain user login failed: {login.status_code}"
+    )
+    assert client.access_token, "setup: plain user login returned no token"
+    yield {
+        "id": user_id,
+        "username": username,
+        "client": client,
+        "token": client.access_token,
+        "refresh_token": client.refresh_token,
+    }
+    client.close()
+    api.delete(f"/api/v1/users/{user_id}")
+
+
+@pytest.fixture()
+def mfa_user(api):
+    """User with MFA enabled (flag+secret set directly in the DB: the MFA
+    HTTP endpoints are not mounted, so there is no API way to enable it).
+    Deleted after the test."""
+    username = f"mfa-user-{uuid.uuid4().hex[:8]}"
+    resp = api.post(
+        "/api/v1/users",
+        json={
+            "username": username,
+            "email": f"{username}@example.com",
+            "password": SEC_PASSWORD,
+        },
+    )
+    assert resp.status_code in (200, 201), (
+        f"setup: create MFA user failed: {resp.text[:300]}"
+    )
+    user = resp.json()
+    user_id = user.get("id") or user.get("user", {}).get("id")
+    assert user_id, f"setup: no id in {resp.text[:200]}"
+    _set_user_mfa(user_id, True)
+    yield {"id": user_id, "username": username}
+    try:
+        _set_user_mfa(user_id, False)
+    except Exception:
+        pass
+    api.delete(f"/api/v1/users/{user_id}")
 
 
 # ---------------------------------------------------------------------------
@@ -166,12 +323,15 @@ def test_garbage_token_rejected(api):
     assert resp.status_code == 401
 
 
-def test_logout_invalidates_token(sec_user):
+def test_logout_invalidates_token(plain_user):
     """After logout, the same access token must stop working.
     (If it still returns 200, logout is cosmetic and the token stays
-    valid until expiry — a session-management finding.)"""
-    client = sec_user["client"]
-    token = sec_user["token"]
+    valid until expiry — a session-management finding.)
+    Uses its own user, not the module-scoped sec_user: the brute-force
+    test above locks sec_user, and a locked account's tokens are (by
+    design) rejected immediately, so logout could not even be called."""
+    client = plain_user["client"]
+    token = plain_user["token"]
     resp = client.post("/api/v1/auth/logout")
     assert resp.status_code in (200, 204), f"logout failed: {resp.status_code}"
     check = _raw("get", f"{BASE_URL}/api/v1/auth/me", headers=_auth_header(token))
@@ -187,6 +347,126 @@ def test_refresh_token_rejected_when_invalid(api):
     )
 
 
+def test_refresh_token_rejected_after_logout(plain_user):
+    """After logout, the refresh token must stop working too (not just the
+    access token). Uses its own user so it does not depend on the logout
+    test above or on the brute-force-locked sec_user."""
+    client = plain_user["client"]
+    refresh = plain_user["refresh_token"]
+    assert refresh, "setup: no refresh token"
+    resp = client.post("/api/v1/auth/logout")
+    assert resp.status_code in (200, 204), f"logout failed: {resp.status_code}"
+    check = _raw(
+        "post",
+        f"{BASE_URL}/api/v1/auth/refresh",
+        json={"refresh_token": refresh},
+    )
+    assert check.status_code == 401, (
+        f"refresh token still works after logout: {check.status_code}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1b. MFA login gate (Nacos QA 2026-12-02, issue 1)
+# ---------------------------------------------------------------------------
+
+def test_mfa_user_password_only_gets_no_token(mfa_user):
+    """An MFA-enabled account must NOT receive a usable access token from
+    password alone; the login must demand the second factor."""
+    resp = _raw(
+        "post",
+        f"{BASE_URL}/api/v1/auth/login",
+        json={"username": mfa_user["username"], "password": SEC_PASSWORD},
+    )
+    assert resp.status_code == 401, (
+        f"MFA user logged in with password only: {resp.status_code} {resp.text[:200]}"
+    )
+    assert not resp.json().get("access_token"), "password-only login issued a token"
+
+
+def test_mfa_user_wrong_code_rejected(mfa_user):
+    """Password + wrong TOTP code must not log in."""
+    # A code guaranteed wrong right now (current code + 1, not a real TOTP).
+    wrong = str((int(_current_totp()) + 1) % 1000000).zfill(6)
+    resp = _raw(
+        "post",
+        f"{BASE_URL}/api/v1/auth/login",
+        json={
+            "username": mfa_user["username"],
+            "password": SEC_PASSWORD,
+            "mfa_code": wrong,
+        },
+    )
+    assert resp.status_code == 401, (
+        f"wrong MFA code accepted: {resp.status_code} {resp.text[:200]}"
+    )
+
+
+def test_mfa_user_correct_totp_logs_in(mfa_user):
+    """Password + current TOTP code logs in and the token works."""
+    resp = _raw(
+        "post",
+        f"{BASE_URL}/api/v1/auth/login",
+        json={
+            "username": mfa_user["username"],
+            "password": SEC_PASSWORD,
+            "mfa_code": _current_totp(),
+        },
+    )
+    assert resp.status_code == 200, (
+        f"MFA login failed: {resp.status_code} {resp.text[:200]}"
+    )
+    token = resp.json().get("access_token")
+    assert token, "MFA login returned no token"
+    check = _raw("get", f"{BASE_URL}/api/v1/auth/me", headers=_auth_header(token))
+    assert check.status_code == 200, f"MFA token rejected by /me: {check.status_code}"
+
+
+def test_mfa_user_backup_code_logs_in(mfa_user):
+    """Password + a backup code logs in (backup codes are single-use)."""
+    resp = _raw(
+        "post",
+        f"{BASE_URL}/api/v1/auth/login",
+        json={
+            "username": mfa_user["username"],
+            "password": SEC_PASSWORD,
+            "mfa_code": "12345678",
+        },
+    )
+    assert resp.status_code == 200, (
+        f"backup-code login failed: {resp.status_code} {resp.text[:200]}"
+    )
+    assert resp.json().get("access_token"), "backup-code login returned no token"
+
+
+# ---------------------------------------------------------------------------
+# 1c. Disabled account (Nacos QA 2026-12-02, issue 3)
+# ---------------------------------------------------------------------------
+
+def test_disabled_account_token_rejected(plain_user):
+    """Disabling an account must immediately revoke its tokens: the old
+    access token stops working on every entry point, and refresh stops too."""
+    token = plain_user["token"]
+    refresh = plain_user["refresh_token"]
+    try:
+        _set_user_status(plain_user["id"], "disabled")
+        for path in ("/api/v1/auth/me", "/api/v1/projects"):
+            check = _raw("get", f"{BASE_URL}{path}", headers=_auth_header(token))
+            assert check.status_code == 401, (
+                f"disabled account still reaches {path}: {check.status_code}"
+            )
+        check = _raw(
+            "post",
+            f"{BASE_URL}/api/v1/auth/refresh",
+            json={"refresh_token": refresh},
+        )
+        assert check.status_code == 401, (
+            f"disabled account refresh still works: {check.status_code}"
+        )
+    finally:
+        _set_user_status(plain_user["id"], "active")
+
+
 # ---------------------------------------------------------------------------
 # 2. IDOR / privilege escalation
 # ---------------------------------------------------------------------------
@@ -195,6 +475,97 @@ def test_low_priv_user_cannot_list_users(sec_user):
     resp = sec_user["client"].get("/api/v1/users")
     assert resp.status_code in (401, 403), (
         f"plain user listing users: got {resp.status_code}"
+    )
+
+
+def test_plain_user_cannot_grant_temporary_permission(plain_user):
+    """A plain authenticated user must not be able to grant (temporary)
+    permissions — not even to themselves. (Nacos QA 2026-12-02, issue 4.)
+    Uses a live token (not sec_user's, which the logout test revokes)."""
+    resp = plain_user["client"].post(
+        "/api/v1/configs/advanced-permissions/temporary/grant",
+        json={
+            "user_id": plain_user["id"],
+            "permission_level": "ADMIN",
+            "scope_type": "GLOBAL",
+            "scope_config": {},
+            "duration_hours": 1,
+            "reason": "qa-test",
+        },
+    )
+    assert resp.status_code == 403, (
+        f"plain user granted a temporary permission: {resp.status_code} {resp.text[:200]}"
+    )
+
+
+def test_admin_can_grant_temporary_permission(api, sec_user):
+    """The authorized role (admin) can still grant — the fix must not
+    over-block the legitimate flow."""
+    resp = api.post(
+        "/api/v1/configs/advanced-permissions/temporary/grant",
+        json={
+            "user_id": sec_user["id"],
+            "permission_level": "READ",
+            "scope_type": "GLOBAL",
+            "scope_config": {},
+            "duration_hours": 1,
+            "reason": "qa-test",
+        },
+    )
+    assert resp.status_code == 200, (
+        f"admin grant failed: {resp.status_code} {resp.text[:200]}"
+    )
+
+
+@pytest.mark.parametrize(
+    "method,path,body",
+    [
+        (
+            "post",
+            "/api/v1/configs/advanced-permissions/scheduled/create",
+            {
+                "user_id": 1,
+                "permission_level": "ADMIN",
+                "scope_type": "GLOBAL",
+                "scope_config": {},
+                "schedule_name": "qa",
+                "work_days": [1],
+                "work_hours": {"start": "09:00", "end": "18:00"},
+            },
+        ),
+        (
+            "post",
+            "/api/v1/configs/advanced-permissions/row-level/configure",
+            {
+                "user_id": 1,
+                "permission_level": "ADMIN",
+                "resource_type": "project",
+                "filter_conditions": {},
+            },
+        ),
+        (
+            "post",
+            "/api/v1/configs/advanced-permissions/column-level/configure",
+            {
+                "user_id": 1,
+                "table_name": "projects",
+                "column_permissions": {"name": "READ"},
+            },
+        ),
+        (
+            "delete",
+            "/api/v1/configs/advanced-permissions/revoke?user_id=1&permission_type=temporary",
+            None,
+        ),
+    ],
+)
+def test_plain_user_cannot_use_permission_mutations(plain_user, method, path, body):
+    """The other mutation endpoints in the same router share the missing
+    authorization check; a plain user must be refused on all of them."""
+    kw = {"json": body} if body is not None else {}
+    resp = getattr(plain_user["client"], method)(path, **kw)
+    assert resp.status_code == 403, (
+        f"plain user reached {method} {path}: {resp.status_code} {resp.text[:200]}"
     )
 
 

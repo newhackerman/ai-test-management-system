@@ -195,9 +195,19 @@ class SSOIntegration:
                 redis_client=self.redis_client,
             )
 
-            # 生成JWT令牌
+            # 生成JWT令牌（create_tokens 是同步方法、入参为用户对象；
+            # 原先 await 一个同步调用并传入了用户 id，运行时会直接报错）
             auth_service = AuthService(self.session)
-            jwt_tokens = await auth_service.create_tokens(user.id)
+            jwt_tokens = auth_service.create_tokens(user)
+            # 为本次 SSO 登录建会话记录，否则令牌无对应会话、随即被鉴权拒绝
+            await auth_service.create_user_session(
+                user,
+                jwt_tokens["access_token"],
+                jwt_tokens["refresh_token"],
+                "",
+                "",
+                session_id=jwt_tokens["session_id"],
+            )
 
             result = {
                 "success": True,

@@ -6,8 +6,12 @@ from typing import Any, Dict, Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from .security import verify_token
+from ..models.user import User
+from .database import get_db_session
+from .security import is_session_active, verify_token
 
 # HTTP Bearer 认证
 security = HTTPBearer()
@@ -39,6 +43,7 @@ class _UserAttrDict(dict):
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: AsyncSession = Depends(get_db_session),
 ) -> _UserAttrDict:
     """
     获取当前用户信息
@@ -67,10 +72,15 @@ async def get_current_user(
         if user_id is None:
             raise credentials_exception
 
-        # 这里可以从数据库获取完整的用户信息
-        # 目前返回基本信息。is_admin/is_superuser/role 通过 _UserAttrDict 的
-        # 安全默认值返回（见 _UserAttrDict.__getattr__），避免在每次认证请求
-        # 里做同步 DB 查询导致连接池耗尽与事件循环阻塞。
+        # 查库校验：用户须存在且为 ACTIVE，会话须未撤销。只做校验，不改变
+        # 返回的字典字段（is_admin/is_superuser/role 仍按旧规则取自令牌
+        # 或安全默认值；JWT 里不含这些字段，见 audit.py 的说明）。
+        user = (
+            await db.execute(select(User).where(User.id == int(user_id)))
+        ).scalar_one_or_none()
+        if not await is_session_active(db, user, payload.get("sid")):
+            raise credentials_exception
+
         return _UserAttrDict(
             {
                 "id": int(user_id),
@@ -89,9 +99,12 @@ async def get_current_user(
         raise credentials_exception
 
 
-def get_current_user_optional(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-) -> Optional[Dict[str, Any]]:
+async def get_current_user_optional(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(
+        HTTPBearer(auto_error=False)
+    ),
+    db: AsyncSession = Depends(get_db_session),
+) -> Optional[_UserAttrDict]:
     """
     获取当前用户信息（可选）
 
@@ -99,10 +112,15 @@ def get_current_user_optional(
         credentials: HTTP认证凭据
 
     Returns:
-        Optional[Dict[str, Any]]: 用户信息，认证失败返回None
+        Optional[_UserAttrDict]: 用户信息，认证失败返回None
     """
+    # 原先是同步函数却直接返回未 await 的 get_current_user() 协程，
+    # 调用方拿到协程对象而非用户信息；且 security 默认 auto_error=True，
+    # 无凭据时抛 401 而不是返回 None。这里一并修正。
+    if not credentials:
+        return None
     try:
-        return get_current_user(credentials)
+        return await get_current_user(credentials, db)
     except HTTPException:
         return None
 

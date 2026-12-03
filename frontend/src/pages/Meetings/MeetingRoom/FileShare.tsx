@@ -68,7 +68,7 @@ import { formatDistanceToNow } from 'date-fns'
 import { zhCN } from 'date-fns/locale'
 
 import { useFileShare } from '@/hooks/meeting/useFileShare'
-import type { SharedFile } from '@/services/fileService'
+import { ALLOWED_UPLOAD_EXTENSIONS, type SharedFile } from '@/services/fileService'
 
 interface FileShareProps {
   meetingId?: number
@@ -394,7 +394,7 @@ const FileShare: React.FC<FileShareProps> = ({
   meetingId,
   currentUserId = 1,
   maxFileSize = 100, // 100MB
-  allowedTypes = ['*'],
+  allowedTypes = ALLOWED_UPLOAD_EXTENSIONS,
   className
 }) => {
   // 使用文件共享Hook

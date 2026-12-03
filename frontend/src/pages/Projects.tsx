@@ -107,7 +107,8 @@ const Projects: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap justify-end gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">项目列表</h1>
         <Button onClick={openCreateModal}>
           <Plus className="mr-2 h-4 w-4" />
           新建项目

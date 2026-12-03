@@ -448,7 +448,9 @@ const Dashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-end gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">仪表盘</h1>
+        <div className="flex flex-wrap items-center gap-3">
         {summary?.generated_at && (
           <p className="text-sm text-gray-500 dark:text-gray-400">更新时间：{formatTime(summary.generated_at)}</p>
         )}
@@ -456,6 +458,7 @@ const Dashboard: React.FC = () => {
           <RefreshCw className={cn('mr-2 h-4 w-4', loading && 'animate-spin')} />
           刷新
         </Button>
+        </div>
       </div>
 
       {error && (

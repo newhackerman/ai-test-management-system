@@ -229,7 +229,13 @@ class ProjectService:
             count_query = count_query.where(and_(*filters))
 
         # 排序
-        sort_column = getattr(Project, params.sort_by, Project.updated_at)
+        # sort_by 白名单：仅真实列可排序，非法值回落默认（防 __class__/关系属性 500）
+        sort_by = (
+            params.sort_by
+            if params.sort_by in Project.__table__.columns
+            else "updated_at"
+        )
+        sort_column = getattr(Project, sort_by)
         if params.sort_order == "asc":
             query = query.order_by(asc(sort_column))
         else:
@@ -340,15 +346,23 @@ class ProjectService:
         # 3. 检查是否可以删除
         await self._validate_can_delete(project)
 
-        # 4. 执行软删除
+        # 4. 级联清理直接子数据：需求/计划/风险无 deleted_at 列，
+        # 若只软删项目，它们会成孤儿且仍可通过 API 直接访问（D3）。
+        for table in ("requirements", "test_plans", "project_risks"):
+            await self.db.execute(
+                text(f"DELETE FROM {table} WHERE project_id = :pid"),
+                {"pid": project_id},
+            )
+
+        # 5. 执行软删除
         project.deleted_at = datetime.utcnow()
         project.updated_by = user_id
         project.updated_at = datetime.utcnow()
 
-        # 5. 保存更改
+        # 6. 保存更改
         await self.db.commit()
 
-        # 6. 通知数据同步服务
+        # 7. 通知数据同步服务
         await notify_project_change(
             SyncEventType.PROJECT_DELETED,
             project.id,

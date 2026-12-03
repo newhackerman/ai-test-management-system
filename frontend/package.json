@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "AI测试管理系统 - 前端项目",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -44,15 +45,15 @@
     "clsx": "^2.1.1",
     "d3": "^7.9.0",
     "date-fns": "^2.30.0",
-    "echarts": "^5.6.0",
-    "echarts-for-react": "^3.0.2",
+    "echarts": "^6.1.0",
+    "echarts-for-react": "^3.1.0",
     "framer-motion": "^10.16.5",
     "highlight.js": "^11.11.1",
     "history": "^5.3.0",
     "html2canvas": "^1.4.1",
     "idb": "^8.0.3",
     "jspdf": "^4.2.1",
-    "katex": "^0.17.0",
+    "katex": "^0.19.1",
     "lucide-react": "^0.294.0",
     "react": "^18.2.0",
     "react-day-picker": "^8.10.0",
@@ -61,7 +62,7 @@
     "react-hot-toast": "^2.6.0",
     "react-markdown": "^10.1.0",
     "react-redux": "^9.0.4",
-    "react-router-dom": "^6.20.1",
+    "react-router-dom": "^7.18.7",
     "react-syntax-highlighter": "^16.1.1",
     "recharts": "^2.15.4",
     "redux-first-history": "^5.2.0",
@@ -81,13 +82,13 @@
     "@testing-library/jest-dom": "^6.1.5",
     "@testing-library/react": "^13.4.0",
     "@testing-library/user-event": "^14.5.1",
-    "@types/node": "^20.9.4",
+    "@types/node": "^24.19.4",
     "@types/react": "^18.2.38",
     "@types/react-dom": "^18.2.17",
-    "@typescript-eslint/eslint-plugin": "^6.13.1",
-    "@typescript-eslint/parser": "^6.13.1",
+    "@typescript-eslint/eslint-plugin": "^6.21.0",
+    "@typescript-eslint/parser": "^6.21.0",
     "@vitejs/plugin-react": "^4.1.1",
-    "@vitest/coverage-v8": "^3.2.7",
+    "@vitest/coverage-v8": "^5.1.2",
     "autoprefixer": "^10.4.16",
     "eslint": "^8.54.0",
     "eslint-plugin-react-hooks": "^4.6.0",
@@ -102,7 +103,7 @@
     "tailwindcss": "^3.3.6",
     "typescript": "^5.3.2",
     "vite": "^6.3.5",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   },
   "lint-staged": {
     "*.{js,jsx,ts,tsx}": [
@@ -112,5 +113,10 @@
     "*.{json,css,md}": [
       "prettier --write"
     ]
+  },
+  "overrides": {
+    "dompurify": "^3.5.1",
+    "minimatch@9.0.3": "^11.0.10",
+    "katex": "$katex"
   }
 }

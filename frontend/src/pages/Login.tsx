@@ -51,6 +51,10 @@ const Login: React.FC = () => {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [formData, setFormData] = useState({ username: '', password: '' })
+  // MFA 二次验证：账号启用 MFA 时，后端首次只凭密码返回 401 MFA_REQUIRED，
+  // 此时显示验证码输入框，第二次提交带上 mfa_code。
+  const [mfaRequired, setMfaRequired] = useState(false)
+  const [mfaCode, setMfaCode] = useState('')
 
   if (isAuthenticated) {
     const from = (location.state as any)?.from || '/'
@@ -70,11 +74,21 @@ const Login: React.FC = () => {
           username: formData.username.trim(),
           password: formData.password,
           remember_me: false,
+          ...(mfaRequired && mfaCode ? { mfa_code: mfaCode.trim() } : {}),
         }),
       })
 
       const data = await response.json().catch(() => ({}))
       if (!response.ok) {
+        // 后端 MFA_REQUIRED 错误码在 detail.error_code（或顶层 error_code）
+        const errorCode =
+          (data as { detail?: { error_code?: string } })?.detail?.error_code ||
+          (data as { error_code?: string })?.error_code
+        if (errorCode === 'MFA_REQUIRED') {
+          setMfaRequired(true)
+          setError('该账号已启用二次验证，请输入 6 位验证码或 8 位备用代码。')
+          return
+        }
         setError(normalizeError(data.detail || data))
         return
       }
@@ -147,7 +161,12 @@ const Login: React.FC = () => {
                   <Input
                     id="username"
                     value={formData.username}
-                    onChange={(event) => setFormData((prev) => ({ ...prev, username: event.target.value }))}
+                    onChange={(event) => {
+                      setFormData((prev) => ({ ...prev, username: event.target.value }))
+                      // 换账号时退出二次验证步骤
+                      setMfaRequired(false)
+                      setMfaCode('')
+                    }}
                     placeholder="请输入用户名"
                     autoComplete="username"
                     required
@@ -173,6 +192,22 @@ const Login: React.FC = () => {
                   />
                 </div>
 
+                {mfaRequired && (
+                  <div>
+                    <Label htmlFor="mfa-code" className="mb-1.5">二次验证码</Label>
+                    <Input
+                      id="mfa-code"
+                      value={mfaCode}
+                      onChange={(event) => setMfaCode(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                      placeholder="6 位验证码或 8 位备用代码"
+                      autoComplete="one-time-code"
+                      inputMode="numeric"
+                      required
+                      className="h-11 tracking-[0.3em]"
+                    />
+                  </div>
+                )}
+
                 {error && (
                   <div className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2.5 text-sm text-destructive border border-destructive/20">
                     <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
@@ -191,7 +226,7 @@ const Login: React.FC = () => {
                       登录中...
                     </>
                   ) : (
-                    '登录'
+                    mfaRequired ? '验证并登录' : '登录'
                   )}
                 </Button>
               </form>
