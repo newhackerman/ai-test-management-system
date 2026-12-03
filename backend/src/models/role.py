@@ -53,7 +53,10 @@ class Role(BaseModel):
 
     # 权限继承配置
     inherit_parent_permissions = Column(
-        Boolean, default=True, server_default="1", nullable=False,
+        Boolean,
+        default=True,
+        server_default="1",
+        nullable=False,
         comment="是否继承父角色权限",
     )
     permission_policy = Column(

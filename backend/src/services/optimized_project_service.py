@@ -122,7 +122,11 @@ class OptimizedProjectService(ProjectService):
 
         # 优化排序（使用索引友好的排序）
         # sort_by 白名单：仅真实列可排序，非法值回落默认（防 __class__/关系属性 500）
-        sort_by = params.sort_by if params.sort_by in Project.__table__.columns else "updated_at"
+        sort_by = (
+            params.sort_by
+            if params.sort_by in Project.__table__.columns
+            else "updated_at"
+        )
         sort_column = getattr(Project, sort_by)
         if params.sort_order == "asc":
             query = query.order_by(asc(sort_column))

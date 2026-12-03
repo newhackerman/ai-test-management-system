@@ -8,10 +8,10 @@ from .advanced_permissions import router as advanced_permissions_router
 from .audit import router as audit_router
 from .auth import router as auth_router
 from .auth_permissions import router as auth_permissions_router
-from .mfa import router as mfa_router
 from .config import router as config_router
 from .config_import_export import router as import_export_router
 from .dashboard import router as dashboard_router
+from .mfa import router as mfa_router
 from .permissions import router as permissions_router
 from .roles import router as roles_router
 from .settings import router as settings_router

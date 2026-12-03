@@ -11,13 +11,13 @@ from pydantic import BaseModel
 from ..core.auth import get_current_user
 from ..models.user import User
 from ..schemas.base import ApiResponse
-from ..services.auth_dependencies import get_current_superuser
 from ..services.advanced_permissions import (
     AdvancedPermissionManager,
     PermissionContext,
     PermissionLevel,
     PermissionScope,
 )
+from ..services.auth_dependencies import get_current_superuser
 
 router = APIRouter(prefix="/advanced-permissions", tags=["高级权限管理"])
 
