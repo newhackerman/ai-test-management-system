@@ -45,15 +45,15 @@
     "clsx": "^2.1.1",
     "d3": "^7.9.0",
     "date-fns": "^2.30.0",
-    "echarts": "^5.6.0",
-    "echarts-for-react": "^3.0.2",
+    "echarts": "^6.1.0",
+    "echarts-for-react": "^3.1.0",
     "framer-motion": "^10.16.5",
     "highlight.js": "^11.11.1",
     "history": "^5.3.0",
     "html2canvas": "^1.4.1",
     "idb": "^8.0.3",
     "jspdf": "^4.2.1",
-    "katex": "^0.17.0",
+    "katex": "^0.19.1",
     "lucide-react": "^0.294.0",
     "react": "^18.2.0",
     "react-day-picker": "^8.10.0",
@@ -62,7 +62,7 @@
     "react-hot-toast": "^2.6.0",
     "react-markdown": "^10.1.0",
     "react-redux": "^9.0.4",
-    "react-router-dom": "^6.20.1",
+    "react-router-dom": "^7.18.7",
     "react-syntax-highlighter": "^16.1.1",
     "recharts": "^2.15.4",
     "redux-first-history": "^5.2.0",
@@ -116,6 +116,7 @@
   },
   "overrides": {
     "dompurify": "^3.5.1",
-    "minimatch@9.0.3": "^11.0.10"
+    "minimatch@9.0.3": "^11.0.10",
+    "katex": "$katex"
   }
 }
