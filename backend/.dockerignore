@@ -1,0 +1,30 @@
+# Virtual environments and Python caches
+venv
+.venv
+**/__pycache__
+**/*.py[cod]
+
+# Environment files (never bake local env into the image)
+.env
+.env.*
+
+# Logs
+logs
+*.log
+**/*.log
+
+# Test / tooling caches
+.pytest_cache
+.mypy_cache
+htmlcov
+.coverage
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Editor / OS files
+.vscode
+.idea
+.DS_Store
