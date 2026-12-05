@@ -1,0 +1,19 @@
+# Dependencies and build output (installed/built inside the image)
+node_modules
+dist
+coverage
+.nyc_output
+.cache
+
+# Environment files (never bake local env into the image)
+.env*
+
+# Logs
+logs
+*.log
+**/*.log
+
+# Editor / OS files
+.vscode
+.idea
+.DS_Store

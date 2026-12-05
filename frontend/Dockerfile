@@ -1,6 +1,6 @@
 # Multi-stage build for React frontend
 # Stage 1: Build dependencies and application
-FROM node:18-alpine as builder
+FROM node:24-alpine as builder
 
 # Set build arguments
 ARG NODE_ENV=production
@@ -25,15 +25,17 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies
-RUN npm ci --only=production --silent && \
+# Install dependencies (vite etc. are devDependencies, required for the build)
+RUN npm ci --include=dev --silent && \
     npm cache clean --force
 
 # Copy source code
 COPY . .
 
 # Build application
-RUN npm run build
+# vite.config.ts outputs to ../static/dist for local deployment; in Docker
+# the builder WORKDIR is /app, so explicitly build into /app/dist instead.
+RUN npm run build -- --outDir /app/dist --emptyOutDir
 
 # Stage 2: Production image with Nginx
 FROM nginx:1.25-alpine as production
@@ -44,22 +46,22 @@ RUN apk add --no-cache \
     tzdata
 
 # Copy custom nginx configuration
-COPY nginx.conf /etc/nginx/nginx.conf
-COPY nginx.default.conf /etc/nginx/conf.d/default.conf
+COPY --chmod=644 nginx.conf /etc/nginx/nginx.conf
+COPY --chmod=644 nginx.default.conf /etc/nginx/conf.d/default.conf
 
 # Copy built application from builder stage
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 # Copy environment configuration script
 COPY docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod +x /docker-entrypoint.sh
+RUN chmod 755 /docker-entrypoint.sh
 
-# Create nginx user and set permissions
-RUN addgroup -g 1001 -S nginx && \
-    adduser -S -D -H -u 1001 -h /var/cache/nginx -s /sbin/nologin -G nginx -g nginx nginx && \
-    chown -R nginx:nginx /usr/share/nginx/html && \
+# Set permissions for the image's built-in nginx user (uid/gid 101).
+# Note: /var/log/nginx/access.log and error.log are symlinks to
+# /dev/stdout and /dev/stderr, so only chown the directory itself there.
+RUN chown -R nginx:nginx /usr/share/nginx/html && \
     chown -R nginx:nginx /var/cache/nginx && \
-    chown -R nginx:nginx /var/log/nginx && \
+    chown nginx:nginx /var/log/nginx && \
     chown -R nginx:nginx /etc/nginx/conf.d
 
 # Switch to non-root user
@@ -77,7 +79,7 @@ ENTRYPOINT ["/docker-entrypoint.sh"]
 CMD ["nginx", "-g", "daemon off;"]
 
 # Stage 3: Development image
-FROM node:18-alpine as development
+FROM node:24-alpine as development
 
 # Install development dependencies
 RUN apk add --no-cache \

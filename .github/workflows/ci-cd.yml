@@ -438,6 +438,38 @@ jobs:
       with:
         sarif_file: 'trivy-results.sarif'
 
+  # PR 镜像构建检查：只构建不推送，让 Dockerfile 损坏在合并前暴露
+  # （build-and-push 只在 main 推送时运行，PR 上一直没有镜像构建验证，
+  # frontend Dockerfile 的 vite 缺失问题因此长期未被发现。）
+  build-images:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, frontend]
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+
+    - name: Build Docker image (no push)
+      uses: docker/build-push-action@v5
+      with:
+        context: ./${{ matrix.component }}
+        push: false
+        tags: ${{ matrix.component }}:pr-check
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        target: production
+
   # Build and push Docker images
   # NOTE: needs used to list a non-existent "test-backend" job, which made
   # the whole workflow invalid on GitHub; the real gate is test-report

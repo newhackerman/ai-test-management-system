@@ -114,7 +114,7 @@ dmypy.json
 .pyre/
 
 # Docker
-.dockerignore
+# .dockerignore is tracked on purpose (build context hygiene); do not ignore it.
 
 # Local development
 local/
