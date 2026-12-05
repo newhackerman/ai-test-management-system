@@ -919,13 +919,18 @@ jobs:
           const { owner, repo } = context.repo;
           
           // 创建部署记录
+          // required_contexts defaults to every commit status; skipped
+          // jobs (build-images, deploy-staging, ...) and this job itself
+          // (in_progress) then fail the check with 409 Conflict. The
+          // needs gate above already enforces test/build success.
           await github.rest.repos.createDeployment({
             owner,
             repo,
             ref: context.sha,
             environment: 'production',
             description: 'Production deployment via CI/CD',
-            auto_merge: false
+            auto_merge: false,
+            required_contexts: []
           });
           
           // 创建成功通知
