@@ -678,9 +678,9 @@ XSS_PAYLOADS = [
 
 @pytest.mark.parametrize("payload", XSS_PAYLOADS)
 def test_stored_xss_payload_roundtrip(api, payload):
-    """The API stores the raw string (expected for a JSON API); whether
-    it executes is a frontend concern, covered by the E2E XSS test.
-    Here we only assert the API neither executes nor 500s on it."""
+    """B-06: rich-text fields are sanitized on write, so the stored
+    description must not round-trip the raw payload or keep any
+    script/event-handler markup."""
     payload_body = factories.project_payload(project_name=f"QA-XSS-{uuid.uuid4().hex[:6]}")
     payload_body["description"] = payload
     resp = api.post("/api/v1/projects", json=payload_body)
@@ -689,7 +689,10 @@ def test_stored_xss_payload_roundtrip(api, payload):
     try:
         check = api.get(f"/api/v1/projects/{created['id']}")
         assert check.status_code == 200
-        assert check.json().get("description") == payload
+        stored = check.json().get("description") or ""
+        assert stored != payload
+        for marker in ("<script", "onerror", "onload", "<svg", "<img"):
+            assert marker not in stored.lower(), f"{marker} survived sanitization: {stored!r}"
     finally:
         api.delete(f"/api/v1/projects/{created['id']}")
 

@@ -183,7 +183,17 @@ def sanitize_validation_errors(errors):
 
 
 def sanitize_server_error_detail(detail, status_code: int):
-    """5xx detail 脱敏；保留 APIError 的通用 message/code/error_code。"""
+    """5xx detail 脱敏；保留 APIError 的通用 message/code/error_code。
+
+    503 且明确是配置缺失（如未配置 API Key）时回固定业务文案，
+    不透传原始异常字符串。
+    """
+    if (
+        status_code == 503
+        and isinstance(detail, str)
+        and ("未配置" in detail or "API Key" in detail or "API key" in detail)
+    ):
+        return "AI 服务未配置 API Key，请联系管理员"
     if isinstance(detail, dict):
         cleaned = {
             k: detail[k] for k in ("message", "code", "error_code") if k in detail

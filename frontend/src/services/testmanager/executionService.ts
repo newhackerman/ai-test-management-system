@@ -93,7 +93,7 @@ export class ExecutionService {
   async getExecutions(filters?: ExecutionFilters): Promise<PaginatedResponse<TestExecution>> {
     const params = normalizeParams(filters)
 
-    const response = await apiClient.get(`${this.baseUrl}?${params.toString()}`)
+    const response = await apiClient.get(`${this.baseUrl}/?${params.toString()}`)
     return response.data
   }
 

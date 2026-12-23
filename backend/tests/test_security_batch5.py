@@ -372,6 +372,11 @@ def test_sanitize_validation_errors_redacts_sensitive_input():
 
 def test_sanitize_server_error_detail():
     assert sanitize_server_error_detail("sql error near ...", 500) == "服务器内部错误"
+    assert "未配置" in sanitize_server_error_detail("OPENAI_API_KEY 未配置: sk-x", 503)
+    assert (
+        sanitize_server_error_detail("connect failed: db.internal", 503)
+        == "服务器内部错误"
+    )
     cleaned = sanitize_server_error_detail(
         {
             "message": "头像上传失败",
