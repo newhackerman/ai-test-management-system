@@ -36,14 +36,25 @@ async def create_admin_user():
                 return True
             
             # 创建admin用户
+            from backend.src.utils.initial_credentials import (
+
+                announce_initial_admin_password,
+
+                resolve_initial_admin_password,
+
+            )
+
+            initial_password, generated = resolve_initial_admin_password()
+
             admin_user = await user_service.create_user({
                 "username": "admin",
                 "email": "admin@example.com",
-                "password": "admin123",
+                "password": initial_password,
                 "nickname": "系统管理员",
                 "is_superuser": True
             })
             
+            announce_initial_admin_password(initial_password, generated)
             print(f"✅ 创建管理员用户成功: {admin_user.username}")
             return True
             

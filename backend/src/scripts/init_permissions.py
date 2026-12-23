@@ -17,6 +17,10 @@ from ..core.database import SessionLocal, engine
 from ..models.base import Base
 from ..services.permission import PermissionService
 from ..services.user import UserService
+from ..utils.initial_credentials import (
+    announce_initial_admin_password,
+    resolve_initial_admin_password,
+)
 from ..utils.password import password_service
 
 
@@ -73,10 +77,11 @@ def create_admin_user():
             return
 
         # 创建管理员用户
+        initial_password, generated = resolve_initial_admin_password()
         admin_user, error = user_service.create_user(
             username="admin",
             email="admin@example.com",
-            password="admin123",
+            password=initial_password,
             first_name="系统",
             last_name="管理员",
         )
@@ -84,6 +89,7 @@ def create_admin_user():
         if error:
             print(f"创建管理员用户失败: {error}")
             return
+        announce_initial_admin_password(initial_password, generated)
 
         # 获取admin角色
         admin_role = permission_service.get_role_by_code("admin")
@@ -96,7 +102,6 @@ def create_admin_user():
             if success:
                 print("管理员用户创建成功")
                 print("用户名: admin")
-                print("密码: admin123")
                 print("邮箱: admin@example.com")
             else:
                 print(f"分配管理员角色失败: {error}")
@@ -128,7 +133,6 @@ def main():
         print("\n用户管理系统初始化完成！")
         print("\n默认管理员账户:")
         print("用户名: admin")
-        print("密码: admin123")
         print("邮箱: admin@example.com")
         print("\n请及时修改默认密码以确保系统安全！")
 

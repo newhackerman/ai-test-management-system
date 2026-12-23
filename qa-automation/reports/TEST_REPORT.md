@@ -150,7 +150,7 @@
 
 **第五轮环境说明（非应用缺陷）**：U1 验证时按新方式重建线上库（删库后用 `ops/rebuild_db.py` 重建，**外键约束保留**）：118 张表（111 张元数据表 + 7 张应用启动时建的表）、159 个外键约束、种子权限 45 个/角色 9 个、admin 正常登录；重建后后端重启、API 全量 251/251、E2E 21/21。U5 验证用的是临时库 `ai_test_u5_check`（已删），未动线上库。
 
-**本轮环境说明（非应用缺陷）**：回归前发现 MySQL 数据目录已被清空（虚拟机重置所致：MySQL/Redis/前后端服务全部停掉，库里无 `ai_test_user`、无 `ai_test_db`）。按第一轮方式重建：建库建用户（取 `.env` 密码）→ 模型 `create_all`（外键约束剥离，见 U1）→ 129 张表 → 种子权限 11 个/角色 2 个/admin（密码 `TEST@test1`）。重建中另发现仓库自带脚本 `backend/src/scripts/simple_init.py` 已失修（给 `Permission` 传不存在的 `type=` 参数，实际列为 `permission_type`），故种子改用内联正确字段写入，未改仓库脚本。首次回归 30 通过/209 错误即因此环境问题（`1045 Access denied`），与删除无关；重建后 241/241。
+**本轮环境说明（非应用缺陷）**：回归前发现 MySQL 数据目录已被清空（虚拟机重置所致：MySQL/Redis/前后端服务全部停掉，库里无 `ai_test_user`、无 `ai_test_db`）。按第一轮方式重建：建库建用户（取 `.env` 密码）→ 模型 `create_all`（外键约束剥离，见 U1）→ 129 张表 → 种子权限 11 个/角色 2 个/admin（密码 `<redacted-default-password>`）。重建中另发现仓库自带脚本 `backend/src/scripts/simple_init.py` 已失修（给 `Permission` 传不存在的 `type=` 参数，实际列为 `permission_type`），故种子改用内联正确字段写入，未改仓库脚本。首次回归 30 通过/209 错误即因此环境问题（`1045 Access denied`），与删除无关；重建后 241/241。
 
 ### 安全测试核实为“机制存在、非问题”的项（不计入缺陷）
 
@@ -308,7 +308,7 @@
 
 **本轮改动（工作区，未提交）**：
 
-- 模板同步进仓库 `qa-automation/`：`client.py`、`assertions.py` 直接取模板新版；`config.py` 补新设置但保留本项目默认值（密码 `TEST@test1`、登录/登出/健康路径）；`e2e/helpers.py` 只改 `#root` 为 `APP_ROOT`（其余 264 行项目定制原样保留）；`tools/report.py` 默认输出改成 `reports/generated.md`，保留本项目标题；`requirements.txt` 补 `pytest-json-report`、`pytest-rerunfailures`、`playwright`（`pytest-rerunfailures` 已装进后端 venv）。
+- 模板同步进仓库 `qa-automation/`：`client.py`、`assertions.py` 直接取模板新版；`config.py` 补新设置但保留本项目默认值（密码 `<redacted-default-password>`、登录/登出/健康路径）；`e2e/helpers.py` 只改 `#root` 为 `APP_ROOT`（其余 264 行项目定制原样保留）；`tools/report.py` 默认输出改成 `reports/generated.md`，保留本项目标题；`requirements.txt` 补 `pytest-json-report`、`pytest-rerunfailures`、`playwright`（`pytest-rerunfailures` 已装进后端 venv）。
 - 未同步的：`tests/test_smoke.py` 保留本项目版（健康体断言、`/health`、openapi 核心模块前缀检查比模板通用版更严，模板的跳过逻辑只对无 OpenAPI 的项目有意义）；仓库 `README.md` 保留项目版。
 - 新增 `qa-automation/PROJECT.md`：栈、认证、返回体、重建库方式、健康端点、已知 quirks（15 秒启动、antd 警告白名单、录制限制、ChangeImpactAnalysis 未挂载等）。
 - 清单核对发现接口面变化：OpenAPI 路径 651 → **652**，新增 `GET /api/v1/reports/imported/{import_id}/download`（PR #5 的报告下载修复端点，根 openapi.json 是 651 版所以之前没发现）；前端路由仍 61 条，无变化。巡游只点了下载按钮，API 层从未覆盖该端点。

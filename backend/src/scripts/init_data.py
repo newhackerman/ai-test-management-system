@@ -23,6 +23,11 @@ from ..models.user import User, UserRole
 from ..services.password import PasswordService
 from ..services.permission import PermissionService
 from ..services.user import UserService
+from ..utils.initial_credentials import (
+    announce_initial_admin_password,
+    generate_initial_password,
+    resolve_initial_admin_password,
+)
 
 
 def create_admin_user(db_session):
@@ -40,10 +45,11 @@ def create_admin_user(db_session):
         return admin_user
 
     # 创建管理员用户
+    initial_password, generated = resolve_initial_admin_password()
     admin_data = {
         "username": "admin",
         "email": "admin@example.com",
-        "password": "Admin123!",  # 默认密码，首次登录需要修改
+        "password": initial_password,
         "full_name": "系统管理员",
         "phone": "13800138000",
         "is_superuser": True,
@@ -55,6 +61,7 @@ def create_admin_user(db_session):
     if not admin_user:
         print(f"创建管理员用户失败: {error}")
         return None
+    announce_initial_admin_password(initial_password, generated)
 
     # 分配管理员角色
     admin_role = permission_service.get_role_by_code("admin")
@@ -75,6 +82,15 @@ def create_admin_user(db_session):
 def create_test_users(db_session):
     """创建测试用户"""
     print("创建测试用户...")
+    if os.environ.get("CREATE_TEST_USERS", "").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+    ):
+        print(
+            "跳过测试用户创建（设置 CREATE_TEST_USERS=true 才会创建，密码随机生成并打印一次）"
+        )
+        return
 
     user_service = UserService(db_session)
     permission_service = PermissionService(db_session)
@@ -84,28 +100,28 @@ def create_test_users(db_session):
         {
             "username": "project_manager",
             "email": "pm@example.com",
-            "password": "Test123!",
+            "password": generate_initial_password(),
             "full_name": "项目经理",
             "role_code": "project_manager",
         },
         {
             "username": "developer",
             "email": "dev@example.com",
-            "password": "Test123!",
+            "password": generate_initial_password(),
             "full_name": "开发人员",
             "role_code": "developer",
         },
         {
             "username": "tester",
             "email": "test@example.com",
-            "password": "Test123!",
+            "password": generate_initial_password(),
             "full_name": "测试人员",
             "role_code": "tester",
         },
         {
             "username": "third_party",
             "email": "third@example.com",
-            "password": "Test123!",
+            "password": generate_initial_password(),
             "full_name": "第三方人员",
             "role_code": "third_party",
         },
@@ -125,8 +141,11 @@ def create_test_users(db_session):
         # 创建用户
         user, error = user_service.create_user(**user_data)
         if not user:
-            print(f"创建用户 {user_data['username']} 失败: {error}")
+            print(f"创建测试用户失败: {error}")
             continue
+        print(
+            f"测试用户 {user_data['username']} 初始密码（随机生成，仅此一次显示）: {user_data['password']}"
+        )
 
         # 分配角色
         role = permission_service.get_role_by_code(role_code)
@@ -177,11 +196,11 @@ def main():
 
         print("\n系统数据初始化完成！")
         print("\n默认账户信息:")
-        print("管理员账户: admin / Admin123!")
-        print("项目经理账户: project_manager / Test123!")
-        print("开发人员账户: developer / Test123!")
-        print("测试人员账户: tester / Test123!")
-        print("第三方人员账户: third_party / Test123!")
+        print("账户密码见上方初始化输出（随机生成仅打印一次，或取自 ADMIN_PASSWORD）")
+        print("账户密码见上方初始化输出（随机生成仅打印一次，或取自 ADMIN_PASSWORD）")
+        print("账户密码见上方初始化输出（随机生成仅打印一次，或取自 ADMIN_PASSWORD）")
+        print("账户密码见上方初始化输出（随机生成仅打印一次，或取自 ADMIN_PASSWORD）")
+        print("账户密码见上方初始化输出（随机生成仅打印一次，或取自 ADMIN_PASSWORD）")
         print("\n注意: 请在首次登录后修改默认密码！")
 
     except Exception as e:

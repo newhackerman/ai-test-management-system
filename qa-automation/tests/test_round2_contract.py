@@ -26,8 +26,12 @@ pytestmark = pytest.mark.contract
 
 
 def _get_openapi() -> dict:
-    with httpx.Client(base_url=BASE_URL, timeout=15, trust_env=False) as c:
-        resp = c.get(OPENAPI_PATH)
+    # B-07: docs require auth by default; fetch with a logged-in client.
+    client = ApiClient().login_as_admin()
+    try:
+        resp = client.get(OPENAPI_PATH)
+    finally:
+        client.close()
     assert resp.status_code == 200, f"openapi {resp.status_code}"
     return resp.json()
 
@@ -64,10 +68,11 @@ def test_openapi_document_loads():
     print(f"\nOpenAPI: {len(paths)} paths, {ops} operations")
 
 
-def test_docs_and_redoc_pages_up():
+def test_docs_and_redoc_pages_up(api):
     with httpx.Client(base_url=BASE_URL, timeout=15, trust_env=False) as c:
         for path in ("/api/v1/docs", "/api/v1/redoc", "/api/v1/openapi.json"):
-            resp = c.get(path)
+            assert c.get(path).status_code == 401, f"anon {path} must require auth"
+            resp = api.get(path)
             assert resp.status_code == 200, f"{path}: {resp.status_code}"
 
 

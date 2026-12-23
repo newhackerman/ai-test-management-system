@@ -84,20 +84,21 @@ start_frontend.bat
 - 前端地址: http://localhost:3000
 - 后端 API: http://localhost:8000
 - API 文档: http://localhost:8000/api/v1/docs （Swagger）/ `/api/v1/redoc` （ReDoc）
-- 仓库根目录的 `openapi.json` 是从运行中的后端重新生成的快照（651 个接口），刷新方法：`curl -s http://localhost:8000/api/v1/openapi.json | python3 -m json.tool > openapi.json`
+- 仓库根目录的 `openapi.json` 是从运行中的后端重新生成的快照（651 个接口），刷新方法（文档默认需登录，先取得 token）：`curl -s -H "Authorization: Bearer <token>" http://localhost:8000/api/v1/openapi.json | python3 -m json.tool > openapi.json`
 
 ### API 文档访问控制
 
-默认情况下文档是公开访问的（无需登录）。如需收紧，在 `backend/.env` 中设置后重启后端：
+默认情况下文档需登录访问（`DOCS_REQUIRE_AUTH` 默认 `true`）。
+仅本地开发确需公开文档时，在 `backend/.env` 中显式设置后重启后端：
 
 ```bash
-DOCS_REQUIRE_AUTH=true
+DOCS_REQUIRE_AUTH=false
 ```
 
-开启后 `/api/v1/docs`、`/api/v1/redoc`、`/api/v1/openapi.json` 均需登录（匿名访问返回 401）：
+默认（需登录）时 `/api/v1/docs`、`/api/v1/redoc`、`/api/v1/openapi.json` 均需登录（匿名访问返回 401）：
 - 浏览器：先在前端登录一次，Swagger UI 会自动从 localStorage 取 token 带上；ReDoc 的 spec 直接内嵌在页面里，无需二次请求。
 - curl / 脚本：自行加请求头 `-H "Authorization: Bearer <token>"`。
-- 关掉只需把该变量改回 `false`（或删掉）并重启，默认行为不变。
+- 公开访问只需把该变量显式改成 `false` 并重启；删掉该变量即恢复默认需登录。
 
 ### 登录锁定
 
@@ -106,7 +107,11 @@ DOCS_REQUIRE_AUTH=true
 （不是 401）；错密码、未知用户仍返回 401。锁定时长到后自动解锁，
 或管理员在用户管理里解锁。
 
-默认账户：`admin` / `TEST@test1`
+初始管理员账户：`admin`。**没有内置默认密码**：初始化/种子脚本
+（`ops/rebuild_db.py`、`backend/src/scripts/init_*.py` 等）优先读取
+环境变量 `ADMIN_PASSWORD`（可写在 gitignored 的 `backend/.env` 里，
+`ops/recover.sh` 会自动透传）；未设置时随机生成并在初始化输出中
+**仅打印一次**，请立即保存并在首次登录后修改密码。
 
 ## 部署
 

@@ -10,7 +10,8 @@ from config import ADMIN_PASSWORD, ADMIN_USER, APP_ROOT, FRONTEND_URL
 
 FRONTEND_URL = FRONTEND_URL
 ADMIN_USER = ADMIN_USER
-ADMIN_PASSWORD = ADMIN_PASSWORD
+# ADMIN_PASSWORD imported from config.py (QA_ADMIN_PASSWORD env or
+# backend/.env); no committed default password (B-01).
 
 
 def uniq(prefix: str) -> str:

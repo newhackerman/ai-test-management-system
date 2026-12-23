@@ -16,9 +16,10 @@ What it does, idempotently:
 
 Configuration comes from backend/.env (DATABASE_URL), loaded by the
 app's pydantic settings -- no credentials are stored in this file.
-The admin password is the deployment default used by the test suite;
-it is passed via the ADMIN_PASSWORD environment variable and defaults
-to the documented default only when the variable is absent.
+The initial admin password comes from the ADMIN_PASSWORD environment
+variable (ops/recover.sh exports it from the gitignored backend/.env
+when present). There is NO built-in default: when the variable is
+absent a random password is generated and printed exactly once.
 """
 
 import os
@@ -41,11 +42,14 @@ from src.models.permission import Permission  # noqa: E402
 from src.models.role import Role  # noqa: E402
 from src.models.user import User, UserRole, UserStatus  # noqa: E402
 from src.services.permission import PermissionService  # noqa: E402
+from src.utils.initial_credentials import (  # noqa: E402
+    announce_initial_admin_password,
+    resolve_initial_admin_password,
+)
 from src.utils.password import password_service  # noqa: E402
 
 ADMIN_USERNAME = "admin"
 ADMIN_EMAIL = "admin@example.com"
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "TEST@test1")
 
 
 def create_tables() -> None:
@@ -83,7 +87,8 @@ def seed_admin(db) -> None:
     if existing:
         print("admin user already exists, skipping")
         return
-    salt, password_hash = password_service.hash_password(ADMIN_PASSWORD)
+    initial_password, generated = resolve_initial_admin_password()
+    salt, password_hash = password_service.hash_password(initial_password)
     admin = User(
         username=ADMIN_USERNAME,
         email=ADMIN_EMAIL,
@@ -98,6 +103,7 @@ def seed_admin(db) -> None:
     db.add(admin)
     db.commit()
     db.refresh(admin)
+    announce_initial_admin_password(initial_password, generated)
     role = db.query(Role).filter(Role.code == "admin").first()
     if role is not None:
         db.add(UserRole(user_id=admin.id, role_id=role.id))

@@ -208,12 +208,12 @@ LOG_LEVEL=INFO
 # =============================================================================
 # 数据库配置
 # =============================================================================
-DATABASE_URL=mysql+asyncmy://username:password@localhost:3306/database_name
+DATABASE_URL=mysql+asyncmy://username:CHANGE_ME@localhost:3306/database_name
 DATABASE_HOST=localhost
 DATABASE_PORT=3306
 DATABASE_NAME=aitestdb
 DATABASE_USER=aitest
-DATABASE_PASSWORD=your_password_here
+DATABASE_PASSWORD=CHANGE_ME
 DATABASE_DRIVER=mysql+asyncmy
 DATABASE_CHARSET=utf8mb4
 
@@ -248,7 +248,6 @@ PROJECT_NAME=AI测试管理系统
 # =============================================================================
 # 安全配置
 # =============================================================================
-SECRET_KEY=your-super-secret-key-change-in-production
 MAX_LOGIN_ATTEMPTS=5
 ACCOUNT_LOCKOUT_DURATION_MINUTES=30
 SESSION_TIMEOUT_MINUTES=60

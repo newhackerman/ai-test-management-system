@@ -37,7 +37,7 @@ def create_requirement_tables():
 
     # 从环境变量获取数据库URL
     database_url = os.getenv(
-        "DATABASE_URL", "mysql+pymysql://root:123456@localhost:3306/ai_test_management"
+        "DATABASE_URL", "mysql+pymysql://root@localhost:3306/ai_test_management"
     )
 
     # 确保使用同步驱动

@@ -45,7 +45,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
     collections_reject_anonymous_requests` 即为此回归）。中间件层兜底拦截。
     """
 
-    # 文档路径默认公开；DOCS_REQUIRE_AUTH=true 时从白名单移除，匿名访问返回 401。
+    # 文档路径默认需鉴权（DOCS_REQUIRE_AUTH 默认 true）；仅显式设为
+    # false（本地开发）时才加入白名单公开访问。
     _DOCS_PATHS = ("/api/v1/openapi.json", "/api/v1/docs", "/api/v1/redoc")
     # 录制下载端点需匿名到达（<video src> 没法带 Authorization 请求头，
     # 靠 ?token= 播放令牌鉴权；端点内自行校验 Bearer 或播放令牌，无凭据
@@ -232,7 +233,7 @@ app = FastAPI(
     title=api_config["project_name"],
     description="AI测试管理系统 - 用户管理模块API",
     version="1.0.0",
-    # DOCS_REQUIRE_AUTH=true 时关闭 FastAPI 内置公开文档路由，改由下方
+    # DOCS_REQUIRE_AUTH 为真（默认）时关闭 FastAPI 内置公开文档路由，改由下方
     # 带 get_current_user 依赖的自定义路由提供（否则内置路由会绕过鉴权）
     openapi_url=(
         None if settings.DOCS_REQUIRE_AUTH else f"{api_config['v1_str']}/openapi.json"
@@ -323,7 +324,7 @@ app.include_router(api_router, prefix=api_config["v1_str"])
 
 
 if settings.DOCS_REQUIRE_AUTH:
-    # DOCS_REQUIRE_AUTH=true 时的文档路由：全部要求登录。
+    # DOCS_REQUIRE_AUTH 为真（默认）时的文档路由：全部要求登录。
     # Swagger UI 用 requestInterceptor 从浏览器 localStorage 取 token，
     # 随每次请求（含初始加载 openapi.json）自动带上 Authorization；
     # ReDoc 把 spec 内嵌进页面（它自己发请求时带不上 token）。

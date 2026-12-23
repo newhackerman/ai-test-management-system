@@ -1,7 +1,8 @@
-import os
+import secrets
 from typing import Any, Dict, List, Optional, Union
+from urllib.parse import quote
 
-from pydantic import AnyHttpUrl, EmailStr, HttpUrl, field_validator
+from pydantic import AnyHttpUrl, EmailStr, HttpUrl, field_validator, model_validator
 
 # Handle BaseSettings import for different Pydantic versions
 try:
@@ -86,8 +87,15 @@ class Settings(BaseSettings):
             return v
         raise ValueError(v)
 
-    # JWT配置
-    JWT_SECRET_KEY: str = os.urandom(32).hex()
+    # 运行环境：development / test / production（prod 同义）。
+    # production 时 JWT_SECRET_KEY 必须显式配置真实随机值，否则拒绝启动。
+    ENVIRONMENT: str = "development"
+
+    # JWT配置。空默认值仅为开发便利：校验器会生成进程内随机值
+    # （重启后旧 token 失效）。生产环境必须通过环境变量 /
+    # backend/.env 设置 JWT_SECRET_KEY（旧名 SECRET_KEY 仍兼容，
+    # 见下方校验器），未设置或仍是占位值时拒绝启动（B-12）。
+    JWT_SECRET_KEY: str = ""
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 8  # 8 days
     JWT_ACCESS_TOKEN_EXPIRE_HOURS: int = 1
@@ -100,8 +108,11 @@ class Settings(BaseSettings):
     REQUIREMENT_ENCRYPTION_PASSWORD: Optional[str] = None
     REQUIREMENT_ENCRYPTION_SALT: Optional[str] = None
 
-    # 数据库配置
-    DATABASE_URL: str = "mysql+asyncmy://aitest:AItestdb123@localhost:3306/aitestdb"
+    # 数据库配置。默认值不含口令（B-12）；真实连接串经 DATABASE_URL
+    # 环境变量 / backend/.env 注入。未注入 DATABASE_URL 但配了
+    # MYSQL_* 时，下方校验器会用 MYSQL_* 拼装（与 ops/recover.sh 的
+    # .env 约定一致，保证看护恢复不因去掉默认口令而失效）。
+    DATABASE_URL: str = "mysql+asyncmy://aitest@localhost:3306/aitestdb"
 
     # Redis配置
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -110,11 +121,12 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     PORT: int = 8000
 
-    # API 文档访问控制：默认 False（公开访问，保持现状）。
-    # 设为 true 后 /api/v1/docs、/api/v1/redoc、/api/v1/openapi.json
-    # 均需登录（Bearer token）；浏览器端 Swagger UI 会从 localStorage
-    # 取 token 自动带上，curl 需自行加 -H "Authorization: Bearer <token>"。
-    DOCS_REQUIRE_AUTH: bool = False
+    # API 文档访问控制：默认 True（B-07），/api/v1/docs、/api/v1/redoc、
+    # /api/v1/openapi.json 均需登录（Bearer token）；浏览器端 Swagger UI
+    # 会从 localStorage 取 token 自动带上，curl 需自行加
+    # -H "Authorization: Bearer <token>"。仅本地开发确需公开文档时，
+    # 显式设置 DOCS_REQUIRE_AUTH=false 后重启。
+    DOCS_REQUIRE_AUTH: bool = True
 
     # API路由前缀配置（可从环境变量覆盖）
     API_AUTH_PREFIX: str = "/auth"
@@ -313,6 +325,56 @@ class Settings(BaseSettings):
     ALLURE_CATEGORIES_FILE: Optional[str] = None
     ALLURE_ENVIRONMENT_FILE: Optional[str] = None
     TEST_ENVIRONMENT: str = "QA"
+
+    # 旧名兼容：历史上 .env.example 写的是 SECRET_KEY，代码读的是
+    # JWT_SECRET_KEY（B-12）。声明该字段以便旧 .env 仍可作为 JWT
+    # 密钥来源；新部署请直接用 JWT_SECRET_KEY。
+    SECRET_KEY: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _validate_secrets_and_database(self):
+        # --- JWT 密钥 ---
+        jwt_key = (self.JWT_SECRET_KEY or "").strip()
+        if not jwt_key and self.SECRET_KEY:
+            jwt_key = self.SECRET_KEY.strip()
+        placeholders = {
+            "your-super-secret-key-change-in-production",
+            "your-secret-key",
+            "your-secret-key-change-in-production",
+            "your-super-secret-jwt-key-change-in-production",
+            "change-me",
+            "changeme",
+        }
+        is_production = self.ENVIRONMENT.strip().lower() in ("production", "prod")
+        if not jwt_key or jwt_key.lower() in placeholders:
+            if is_production:
+                raise ValueError(
+                    "JWT_SECRET_KEY 未配置（或仍是占位值）：生产环境拒绝启动。"
+                    "请生成随机值写入环境变量 / backend/.env，例如 "
+                    'python3 -c "import secrets; print(secrets.token_hex(32))"'
+                )
+            # 开发/测试：进程内随机，重启即失效，绝不用公开默认值。
+            jwt_key = secrets.token_hex(32)
+        elif is_production and len(jwt_key) < 32:
+            raise ValueError(
+                "JWT_SECRET_KEY 过短：生产环境要求至少 32 个字符的随机值。"
+            )
+        self.JWT_SECRET_KEY = jwt_key
+
+        # --- DATABASE_URL 回退拼装 ---
+        if "DATABASE_URL" not in self.model_fields_set:
+            mysql_password = getattr(self, "MYSQL_PASSWORD", None)
+            if mysql_password:
+                user = getattr(self, "MYSQL_USER", None) or "ai_test_user"
+                database = getattr(self, "MYSQL_DATABASE", None) or "ai_test_db"
+                host = getattr(self, "MYSQL_HOST", None) or "127.0.0.1"
+                port = getattr(self, "MYSQL_PORT", None) or 3306
+                self.DATABASE_URL = (
+                    f"mysql+asyncmy://{quote(str(user), safe='')}:"
+                    f"{quote(str(mysql_password), safe='')}"
+                    f"@{host}:{port}/{database}"
+                )
+        return self
 
     model_config = {
         "case_sensitive": True,

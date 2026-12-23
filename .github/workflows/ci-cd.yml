@@ -97,7 +97,7 @@ jobs:
       env:
         DATABASE_URL: mysql+asyncmy://test_user:test_password@localhost:3306/test_db
         REDIS_URL: redis://localhost:6379/15
-        SECRET_KEY: test-secret-key-for-ci
+        JWT_SECRET_KEY: ci-only-throwaway-jwt-secret-0123456789abcdef
       run: |
         /tmp/cleanvenv/bin/python -c "from src.main import app; print('app imports OK:', type(app).__name__)"
 
@@ -180,13 +180,22 @@ jobs:
 
     - name: Create CI backend .env
       run: |
-        cat > backend/.env <<'EOF'
+        # B-01/B-12: no committed default credentials. Generate throwaway
+        # CI-only secrets at runtime and share them with later steps.
+        CI_ADMIN_PASSWORD="Ci-$(openssl rand -hex 12)!"
+        CI_JWT_SECRET_KEY="$(openssl rand -hex 32)"
+        echo "::add-mask::$CI_ADMIN_PASSWORD"
+        echo "::add-mask::$CI_JWT_SECRET_KEY"
+        echo "ADMIN_PASSWORD=$CI_ADMIN_PASSWORD" >> "$GITHUB_ENV"
+        echo "QA_ADMIN_PASSWORD=$CI_ADMIN_PASSWORD" >> "$GITHUB_ENV"
+        echo "JWT_SECRET_KEY=$CI_JWT_SECRET_KEY" >> "$GITHUB_ENV"
+        cat > backend/.env <<EOF
         APP_NAME=AI Test Management System
         ENVIRONMENT=test
         DEBUG=false
         DATABASE_URL=mysql+asyncmy://aitest:test_password@localhost:3306/ai_test_db
         REDIS_URL=redis://localhost:6379/0
-        SECRET_KEY=test-secret-key-for-ci
+        JWT_SECRET_KEY=$CI_JWT_SECRET_KEY
         EOF
 
     - name: Create database
@@ -195,7 +204,7 @@ jobs:
 
     - name: Build schema and seed data
       env:
-        ADMIN_PASSWORD: TEST@test1
+        ADMIN_PASSWORD: ${{ env.ADMIN_PASSWORD }}
       run: python ops/rebuild_db.py
 
     - name: Start backend
@@ -229,6 +238,7 @@ jobs:
       env:
         QA_BASE_URL: http://127.0.0.1:8000
         QA_FRONTEND_URL: http://localhost:3000
+        QA_ADMIN_PASSWORD: ${{ env.QA_ADMIN_PASSWORD }}
       # Jitsi E2E is excluded, same as local runs: it needs a real
       # camera/mic and the public meet.jit.si service, neither of which
       # the runner has. Signalling-layer entry was verified separately.

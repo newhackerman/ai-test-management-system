@@ -45,7 +45,7 @@ _MEETING_DAY = (datetime.now() + timedelta(days=1)).replace(
 )
 MEETING_START = _MEETING_DAY.isoformat()
 MEETING_END = (_MEETING_DAY + timedelta(hours=1)).isoformat()
-PASSWORD = "TEST@test1"
+PASSWORD = os.environ.get("QA_MEETING_PASSWORD", "Fixture-Meeting-Pass-2026!")
 
 
 def _make_meeting(api, project_id):

@@ -121,7 +121,7 @@ npm run dev
 ```env
 DATABASE_URL=mysql+asyncmy://user:password@localhost:3306/ai_test_db
 REDIS_URL=redis://localhost:6379/0
-SECRET_KEY=your-secret-key
+JWT_SECRET_KEY=your-secret-key
 DEBUG=true
 LOG_LEVEL=debug
 ```

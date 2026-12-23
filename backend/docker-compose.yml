@@ -37,7 +37,7 @@ services:
     environment:
       - DATABASE_URL=${DATABASE_URL:-mysql+asyncmy://ai_test_user:ai_test_password@mysql:3306/ai_test_db}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
-      - SECRET_KEY=${SECRET_KEY:-your-secret-key-change-in-production}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-}}
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000}
