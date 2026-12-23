@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from '@/components/ui/Input'
 import { Label } from '@/components/ui/Label'
 import { useToast } from '@/hooks/useToast'
+import { sanitizeHtml } from '@/lib/sanitize'
 import { authService } from '@/services/auth-service'
 
 interface MFAStatus {
@@ -249,10 +250,21 @@ const MFASettings: React.FC = () => {
                       <div>
                         <h4 className="mb-2 font-medium">1. 扫描二维码</h4>
                         <div className="flex justify-center">
-                          <div
-                            className="rounded-lg border bg-white p-4 dark:bg-gray-800"
-                            dangerouslySetInnerHTML={{ __html: setupData.qr_code }}
-                          />
+                          {/* B-06: backend returns a data:image QR; render
+                              it as <img>, never as raw HTML.  Any other
+                              shape goes through DOMPurify first. */}
+                          {setupData.qr_code.startsWith('data:image/') ? (
+                            <div className="rounded-lg border bg-white p-4 dark:bg-gray-800">
+                              <img src={setupData.qr_code} alt="MFA 二维码" />
+                            </div>
+                          ) : (
+                            <div
+                              className="rounded-lg border bg-white p-4 dark:bg-gray-800"
+                              dangerouslySetInnerHTML={{
+                                __html: sanitizeHtml(setupData.qr_code),
+                              }}
+                            />
+                          )}
                         </div>
                       </div>
 

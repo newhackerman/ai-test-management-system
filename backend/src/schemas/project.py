@@ -12,8 +12,10 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field, root_validator, validator
+from pydantic import BaseModel, Field, field_validator, root_validator, validator
 from pydantic.types import condecimal, constr
+
+from ..utils.html_sanitize import sanitize_rich_text
 
 
 class ProjectType(str, Enum):
@@ -122,6 +124,13 @@ class CreateProjectRequest(BaseModel):
             raise ValueError("项目名称不能为空")
         return v.strip()
 
+    @field_validator("description", mode="before")
+    @classmethod
+    def sanitize_description(cls, v):
+        # B-06: description is rich text; strip scriptable markup
+        # server-side so the stored value is inert on read-back.
+        return sanitize_rich_text(v)
+
 
 class UpdateProjectRequest(BaseModel):
     """更新项目请求模式"""
@@ -159,6 +168,12 @@ class UpdateProjectRequest(BaseModel):
     # 元数据
     tags: Optional[List[str]] = Field(None, description="项目标签")
     custom_fields: Optional[Dict[str, Any]] = Field(None, description="自定义字段")
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def sanitize_description(cls, v):
+        # B-06: see CreateProjectRequest.sanitize_description.
+        return sanitize_rich_text(v)
 
     @root_validator(skip_on_failure=True)
     def validate_dates(cls, values):

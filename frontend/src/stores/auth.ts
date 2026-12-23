@@ -1,9 +1,16 @@
 // @ts-nocheck
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import {
+  API_BASE_URL,
+  clearAccessToken,
+  clearLegacyPersistedTokens,
+  getAccessToken,
+  refreshAccessToken,
+  requestLogout,
+  setAccessToken,
+} from '@/lib/auth-token-store'
 import type { User, Role } from '@/types'
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
 
 interface AuthState {
   user: User | null
@@ -27,14 +34,11 @@ interface AuthActions {
 }
 
 const clearPersistedAuth = () => {
+  // F-01: tokens are memory-only / HttpOnly-cookie; this also wipes
+  // any legacy persisted token keys from before the migration.
+  clearAccessToken()
+  clearLegacyPersistedTokens()
   localStorage.removeItem('auth-storage')
-  localStorage.removeItem('auth_token')
-  localStorage.removeItem('token')
-  localStorage.removeItem('persist:auth')
-  localStorage.removeItem('persist:root')
-  localStorage.removeItem('auth-access-token')
-  localStorage.removeItem('auth-refresh-token')
-  localStorage.removeItem('auth-token-expiry')
   localStorage.removeItem('auth-user')
   sessionStorage.clear()
 }
@@ -95,12 +99,16 @@ export const useAuthStore = create<AuthState & AuthActions>()(
       permissions: [],
       roles: [],
 
-      login: (user, token, refreshToken = '') => {
+      login: (user, token, _refreshToken = '') => {
+        // F-01: refresh token stays in the HttpOnly cookie set by
+        // the backend; the legacy third argument is ignored and
+        // never stored.  Access token goes to memory only.
         const normalizedUser = normalizeUser(user)
+        setAccessToken(token)
         set({
           user: normalizedUser,
           token,
-          refreshToken,
+          refreshToken: null,
           isAuthenticated: true,
           isLoading: false,
           permissions: permissionCodes(normalizedUser.permissions),
@@ -109,20 +117,9 @@ export const useAuthStore = create<AuthState & AuthActions>()(
       },
 
       logout: async () => {
-        const { token } = get()
-        if (token) {
-          try {
-            await fetch(`${API_BASE_URL}/api/v1/auth/logout`, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json',
-              },
-            })
-          } catch (error) {
-            console.warn('退出登录接口调用失败，已执行本地退出。', error)
-          }
-        }
+        // Bearer (if still valid) + refresh cookie + CSRF header;
+        // backend revokes the session and clears the cookie.
+        await requestLogout()
 
         clearPersistedAuth()
         set({
@@ -163,17 +160,36 @@ export const useAuthStore = create<AuthState & AuthActions>()(
       },
 
       checkAuth: async () => {
-        const { token, user } = get()
+        const { user } = get()
+        set({ isLoading: true })
+
+        // F-01: access token is memory-only, so after a page reload
+        // there is none; silently renew via the HttpOnly refresh
+        // cookie before deciding the user is logged out.
+        let token = getAccessToken()
         if (!token) {
-          set({ isAuthenticated: false, isLoading: false })
+          token = await refreshAccessToken()
+        }
+        if (!token) {
+          get().clearAuth()
           return
         }
 
-        set({ isLoading: true })
         try {
-          const response = await fetch(`${API_BASE_URL}/api/v1/auth/profile`, {
+          let response = await fetch(`${API_BASE_URL}/api/v1/auth/profile`, {
             headers: { Authorization: `Bearer ${token}` },
           })
+
+          if (response.status === 401) {
+            // Access token expired mid-session: one cookie refresh retry.
+            const renewed = await refreshAccessToken()
+            if (renewed) {
+              token = renewed
+              response = await fetch(`${API_BASE_URL}/api/v1/auth/profile`, {
+                headers: { Authorization: `Bearer ${token}` },
+              })
+            }
+          }
 
           if (!response.ok) {
             get().clearAuth()
@@ -184,6 +200,8 @@ export const useAuthStore = create<AuthState & AuthActions>()(
           const normalizedUser = normalizeUser(data, user)
           set({
             user: normalizedUser,
+            token,
+            refreshToken: null,
             isAuthenticated: true,
             isLoading: false,
             permissions: permissionCodes(normalizedUser.permissions),
@@ -196,7 +214,11 @@ export const useAuthStore = create<AuthState & AuthActions>()(
       },
 
       getCurrentUser: async () => {
-        const { token, user } = get()
+        const { user } = get()
+        let token = getAccessToken()
+        if (!token) {
+          token = await refreshAccessToken()
+        }
         if (!token) return null
 
         try {
@@ -212,6 +234,8 @@ export const useAuthStore = create<AuthState & AuthActions>()(
           const normalizedUser = normalizeUser(data, user)
           set({
             user: normalizedUser,
+            token,
+            refreshToken: null,
             isAuthenticated: true,
             isLoading: false,
             permissions: permissionCodes(normalizedUser.permissions),
@@ -227,16 +251,44 @@ export const useAuthStore = create<AuthState & AuthActions>()(
     }),
     {
       name: 'auth-storage',
+      // F-01: tokens are never persisted (access = memory, refresh =
+      // HttpOnly cookie).  Version bump + migrate/merge strip any
+      // token fields persisted by older builds on rehydrate.
+      version: 1,
+      migrate: (persistedState: any) => {
+        if (persistedState && typeof persistedState === 'object') {
+          const { token, refreshToken, ...rest } = persistedState
+          return rest
+        }
+        return persistedState
+      },
+      merge: (persistedState: any, currentState: any) => ({
+        ...currentState,
+        ...(persistedState || {}),
+        token: currentState.token,
+        refreshToken: null,
+        isAuthenticated: currentState.isAuthenticated,
+        isLoading: currentState.isLoading,
+      }),
       partialize: (state) => ({
         user: state.user,
-        token: state.token,
-        refreshToken: state.refreshToken,
         permissions: state.permissions,
         roles: state.roles,
       }),
     },
   ),
 )
+
+// Keep the store's in-memory token in sync when an API interceptor
+// silently renews it via the refresh cookie (F-01).
+if (typeof window !== 'undefined') {
+  window.addEventListener('auth:token-refreshed', (event: any) => {
+    const token = event?.detail?.token
+    if (token && useAuthStore.getState().isAuthenticated) {
+      useAuthStore.setState({ token, refreshToken: null })
+    }
+  })
+}
 
 export const usePermissions = () => {
   const { user, permissions, roles } = useAuthStore()

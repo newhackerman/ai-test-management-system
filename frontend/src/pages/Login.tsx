@@ -69,7 +69,14 @@ const Login: React.FC = () => {
     try {
       const response = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // F-01: accept the HttpOnly refresh cookie; the CSRF custom
+        // header marks this as the browser flow, so the backend does
+        // not return the refresh token in the JSON body at all.
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         body: JSON.stringify({
           username: formData.username.trim(),
           password: formData.password,
@@ -99,7 +106,8 @@ const Login: React.FC = () => {
         return
       }
 
-      login(normalizeUser(data, formData.username.trim()) as any, accessToken, data.refresh_token || data.refreshToken || '')
+      // Refresh token lives only in the HttpOnly cookie (F-01).
+      login(normalizeUser(data, formData.username.trim()) as any, accessToken)
     } catch (err: any) {
       setError(err?.message || '登录失败，请检查网络连接。')
     } finally {

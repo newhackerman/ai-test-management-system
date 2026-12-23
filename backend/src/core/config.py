@@ -101,6 +101,13 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_HOURS: int = 1
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    # 刷新令牌 HttpOnly Cookie（F-01）。REFRESH_COOKIE_SECURE 未设置时：
+    # 生产环境或 HTTPS 请求自动开启，本地 HTTP 开发关闭（否则浏览器
+    # 会丢弃 cookie）。前后端跨站部署需 REFRESH_COOKIE_SAMESITE=none
+    # 并同时开启 Secure（HTTPS）。
+    REFRESH_COOKIE_SECURE: Optional[bool] = None
+    REFRESH_COOKIE_SAMESITE: str = "lax"
+
     # 需求数据加密（REQUIREMENT_ENCRYPTION_*）：用于需求敏感字段的 Fernet
     # 加密。必须配置真实随机值；未配置时 RequirementDataSecurityService
     # 会直接拒绝启动加密，绝不回退到公开默认值（2026-11-08 前的默认值

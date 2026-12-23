@@ -1,26 +1,14 @@
 /**
- * 认证token工具函数
+ * 认证token工具函数（F-01：access token 仅存内存，refresh 为
+ * HttpOnly cookie，JS 不可读）
  */
+import { clearAccessToken, getAccessToken } from '@/lib/auth-token-store'
 
 /**
  * 获取当前用户的认证token
  * @returns token字符串或null
  */
-export const getAuthToken = (): string | null => {
-  const authStorage = localStorage.getItem('auth-storage')
-  
-  if (!authStorage) {
-    return null
-  }
-
-  try {
-    const authData = JSON.parse(authStorage)
-    return authData.state?.token || null
-  } catch (error) {
-    console.error('解析认证数据失败:', error)
-    return null
-  }
-}
+export const getAuthToken = (): string | null => getAccessToken()
 
 /**
  * 获取认证请求头
@@ -52,5 +40,6 @@ export const hasValidToken = (): boolean => {
  * 清除认证数据
  */
 export const clearAuthData = (): void => {
+  clearAccessToken()
   localStorage.removeItem('auth-storage')
 }

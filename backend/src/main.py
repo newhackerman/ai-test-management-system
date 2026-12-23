@@ -60,6 +60,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
         "/api/v1/auth/reset-password",
         "/api/v1/auth/verify-email",
         "/api/v1/auth/refresh",
+        # 登出需在 access token 已过期时仍可到达端点：端点内校验
+        # Bearer 或 refresh cookie+CSRF 头，只撤销凭据自身会话，
+        # 无凭据仍 401（F-01）。
+        "/api/v1/auth/logout",
         # 健康检查端点需公开访问（监控/探活），不应要求认证
         "/api/v1/health",
         # AI 文件分享链接需匿名访问（端点内自行校验分享令牌/密码/有效期/次数）

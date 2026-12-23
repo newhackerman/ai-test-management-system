@@ -1,9 +1,13 @@
 import { apiClient } from '@/lib/api-client';
+import { refreshAccessToken, setAccessToken } from '@/lib/auth-token-store';
 import type { LoginRequest, LoginResponse, User, ApiResponse } from '@/types';
 
 // 用户登录
 export const login = async (credentials: LoginRequest): Promise<ApiResponse<LoginResponse>> => {
   const response = await apiClient.post('/api/v1/auth/login', credentials);
+  // F-01: access token to memory; refresh stays in HttpOnly cookie.
+  const token = (response as any)?.access_token || (response as any)?.data?.access_token;
+  if (token) setAccessToken(token);
   return response;
 };
 
@@ -14,9 +18,10 @@ export const logout = async (): Promise<ApiResponse<void>> => {
 };
 
 // 刷新令牌
-export const refreshToken = async (refreshToken: string): Promise<ApiResponse<LoginResponse>> => {
-  const response = await apiClient.post('/api/v1/auth/refresh', { refresh_token: refreshToken });
-  return response;
+export const refreshToken = async (_refreshToken?: string): Promise<ApiResponse<LoginResponse>> => {
+  // F-01: cookie-based refresh; the argument is legacy and ignored.
+  const token = await refreshAccessToken();
+  return { access_token: token } as unknown as ApiResponse<LoginResponse>;
 };
 
 // 获取当前用户信息

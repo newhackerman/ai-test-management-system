@@ -1,3 +1,4 @@
+import { getAccessToken } from '@/lib/auth-token-store'
 import { 
   useDashboardStore, 
   useWidgetStore, 
@@ -287,7 +288,7 @@ export class DataSyncService {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
+          'Authorization': `Bearer ${getAccessToken()}`
         },
         body: JSON.stringify({
           layout_config: currentConfig.layoutConfig,
