@@ -296,7 +296,7 @@ ORDER BY cs.usage_count DESC, cs.rating DESC;
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- 创建数据库用户（如果需要）
--- CREATE USER IF NOT EXISTS 'dashboard_user'@'localhost' IDENTIFIED BY 'dashboard_password';
+-- CREATE USER IF NOT EXISTS 'dashboard_user'@'localhost' IDENTIFIED BY 'CHANGE_THIS_PASSWORD';
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON *.dashboard_* TO 'dashboard_user'@'localhost';
 -- FLUSH PRIVILEGES;
 
