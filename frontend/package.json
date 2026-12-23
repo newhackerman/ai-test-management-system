@@ -116,7 +116,7 @@
     ]
   },
   "overrides": {
-    "dompurify": "^3.5.1",
+    "dompurify": "$dompurify",
     "minimatch@9.0.3": "^11.0.10",
     "katex": "$katex"
   }

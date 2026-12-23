@@ -70,7 +70,16 @@ ALLOWED_PROTOCOLS = ["http", "https", "mailto"]
 # Tags whose *contents* are dropped entirely by the fallback parser
 # (bleach strips the tag but keeps inert text; both are safe, the
 # fallback is simply stricter).
-_DROP_CONTENT_TAGS = {"script", "style", "iframe", "object", "embed", "form", "svg", "math"}
+_DROP_CONTENT_TAGS = {
+    "script",
+    "style",
+    "iframe",
+    "object",
+    "embed",
+    "form",
+    "svg",
+    "math",
+}
 _VOID_TAGS = {"br"}
 
 

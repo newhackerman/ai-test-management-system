@@ -18,12 +18,11 @@ import json
 import socket
 import uuid
 
-import pytest
 from sqlalchemy import event, insert
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 from src.utils.url_guard import UnsafeUrlError, validate_public_url
 
+import pytest
 
 # ---------------------------------------------------------------- B-04
 
@@ -54,9 +53,7 @@ async def _search_by_tags(tmp_path, tags):
         dbapi_connection.create_function("JSON_CONTAINS", 2, _json_contains)
 
     async with engine.begin() as conn:
-        await conn.run_sync(
-            lambda sync_conn: Requirement.__table__.create(sync_conn)
-        )
+        await conn.run_sync(lambda sync_conn: Requirement.__table__.create(sync_conn))
         await conn.execute(
             insert(Requirement.__table__),
             [
@@ -226,11 +223,9 @@ def _install_fake_session(monkeypatch, responses, calls):
         async def __aexit__(self, *exc):
             return None
 
-        def request(self, method, url, data=None, headers=None,
-                    allow_redirects=True):
+        def request(self, method, url, data=None, headers=None, allow_redirects=True):
             calls.append(
-                {"method": method, "url": url,
-                 "allow_redirects": allow_redirects}
+                {"method": method, "url": url, "allow_redirects": allow_redirects}
             )
             return responses.pop(0)
 
@@ -245,9 +240,7 @@ def test_webhook_send_rejects_private_without_connecting(monkeypatch):
     service = webhook_module.WebhookService(
         webhook_module.WebhookConfig(max_retries=0, retry_delay=0)
     )
-    ok = asyncio.run(
-        service.send_webhook("http://127.0.0.1:18099/sectest", {"a": 1})
-    )
+    ok = asyncio.run(service.send_webhook("http://127.0.0.1:18099/sectest", {"a": 1}))
     assert ok is False
     assert calls == []  # validation happens before any connection
 
@@ -255,19 +248,16 @@ def test_webhook_send_rejects_private_without_connecting(monkeypatch):
 def test_webhook_send_public_url_uses_pinned_no_redirect(monkeypatch):
     monkeypatch.delenv("ALLOW_PRIVATE_WEBHOOK_URLS", raising=False)
     monkeypatch.setattr(
-        socket, "getaddrinfo",
+        socket,
+        "getaddrinfo",
         _fake_resolver({"hooks.example.com": ["93.184.216.34"]}),
     )
     calls = []
-    webhook_module = _install_fake_session(
-        monkeypatch, [_FakeResponse(200)], calls
-    )
+    webhook_module = _install_fake_session(monkeypatch, [_FakeResponse(200)], calls)
     service = webhook_module.WebhookService(
         webhook_module.WebhookConfig(max_retries=0, retry_delay=0)
     )
-    ok = asyncio.run(
-        service.send_webhook("https://hooks.example.com/x", {"a": 1})
-    )
+    ok = asyncio.run(service.send_webhook("https://hooks.example.com/x", {"a": 1}))
     assert ok is True
     request_call = [c for c in calls if "url" in c][0]
     assert request_call["allow_redirects"] is False
@@ -278,7 +268,8 @@ def test_webhook_send_public_url_uses_pinned_no_redirect(monkeypatch):
 def test_webhook_redirect_into_private_is_blocked(monkeypatch):
     monkeypatch.delenv("ALLOW_PRIVATE_WEBHOOK_URLS", raising=False)
     monkeypatch.setattr(
-        socket, "getaddrinfo",
+        socket,
+        "getaddrinfo",
         _fake_resolver({"hooks.example.com": ["93.184.216.34"]}),
     )
     calls = []
@@ -290,9 +281,7 @@ def test_webhook_redirect_into_private_is_blocked(monkeypatch):
     service = webhook_module.WebhookService(
         webhook_module.WebhookConfig(max_retries=0, retry_delay=0)
     )
-    ok = asyncio.run(
-        service.send_webhook("https://hooks.example.com/x", {"a": 1})
-    )
+    ok = asyncio.run(service.send_webhook("https://hooks.example.com/x", {"a": 1}))
     assert ok is False
     # only the first (public) hop was requested
     assert len([c for c in calls if "url" in c]) == 1

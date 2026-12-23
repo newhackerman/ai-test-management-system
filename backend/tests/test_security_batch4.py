@@ -16,14 +16,14 @@ AuthService (real JWTs via jwt_service, in-memory session set), so no
 database or running instance is touched.
 """
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
 from src.api import auth as auth_api
 from src.utils.auth_cookies import REFRESH_COOKIE_NAME
 from src.utils.html_sanitize import _sanitize_fallback, sanitize_rich_text
 from src.utils.jwt import jwt_service
+
+import pytest
 
 CSRF = {"X-Requested-With": "XMLHttpRequest"}
 XSS_PAYLOADS = [
@@ -78,9 +78,7 @@ def test_project_description_sanitised_on_create_and_update():
     assert "<script" not in created.description
     assert "desc" in created.description
 
-    updated = UpdateProjectRequest(
-        description='<img src=x onerror="alert(1)">desc'
-    )
+    updated = UpdateProjectRequest(description='<img src=x onerror="alert(1)">desc')
     assert "onerror" not in updated.description
 
 
@@ -118,12 +116,8 @@ class _FakeAuthService:
         self.active_sessions.add(sid)
         return {
             "success": True,
-            "access_token": jwt_service.create_access_token(
-                {"sub": "1", "sid": sid}
-            ),
-            "refresh_token": jwt_service.create_refresh_token(
-                {"sub": "1", "sid": sid}
-            ),
+            "access_token": jwt_service.create_access_token({"sub": "1", "sid": sid}),
+            "refresh_token": jwt_service.create_refresh_token({"sub": "1", "sid": sid}),
             "user": {"user_id": "1", "username": username},
         }
 
@@ -215,9 +209,7 @@ def test_body_refresh_still_works_for_scripts(client_and_service):
     client, _ = client_and_service
     refresh = _login(client).json()["refresh_token"]
     client.cookies.clear()
-    resp = client.post(
-        "/api/v1/auth/refresh", json={"refresh_token": refresh}
-    )
+    resp = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh})
     assert resp.status_code == 200
     assert resp.json()["access_token"]
 

@@ -62,9 +62,7 @@ def cookie_secure(request: Optional[Request] = None) -> bool:
             explicit = configured
     if explicit is not None:
         return explicit
-    environment = os.getenv("ENVIRONMENT") or str(
-        _settings_value("ENVIRONMENT") or ""
-    )
+    environment = os.getenv("ENVIRONMENT") or str(_settings_value("ENVIRONMENT") or "")
     if environment.strip().lower() in ("production", "prod"):
         return True
     if request is not None:
@@ -84,9 +82,13 @@ def cookie_samesite() -> str:
     callers must pair it with HTTPS / ``REFRESH_COOKIE_SECURE=1``.
     """
     raw = (
-        os.getenv("REFRESH_COOKIE_SAMESITE")
-        or str(_settings_value("REFRESH_COOKIE_SAMESITE") or "lax")
-    ).strip().lower()
+        (
+            os.getenv("REFRESH_COOKIE_SAMESITE")
+            or str(_settings_value("REFRESH_COOKIE_SAMESITE") or "lax")
+        )
+        .strip()
+        .lower()
+    )
     return raw if raw in ("lax", "strict", "none") else "lax"
 
 
@@ -114,9 +116,7 @@ def set_refresh_cookie(
     )
 
 
-def clear_refresh_cookie(
-    response: Response, request: Optional[Request] = None
-) -> None:
+def clear_refresh_cookie(response: Response, request: Optional[Request] = None) -> None:
     response.delete_cookie(
         key=REFRESH_COOKIE_NAME,
         path=REFRESH_COOKIE_PATH,
@@ -133,6 +133,5 @@ def get_refresh_cookie(request: Request) -> Optional[str]:
 
 def has_csrf_header(request: Request) -> bool:
     return (
-        request.headers.get(CSRF_HEADER_NAME, "").strip().lower()
-        == CSRF_HEADER_VALUE
+        request.headers.get(CSRF_HEADER_NAME, "").strip().lower() == CSRF_HEADER_VALUE
     )

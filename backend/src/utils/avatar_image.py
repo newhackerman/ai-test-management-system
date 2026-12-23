@@ -64,9 +64,7 @@ def validate_and_reencode_avatar(content: bytes, content_type: str) -> bytes:
             img.seek(0)  # 动画 GIF/WebP 只取首帧
             img.load()  # 完整解码，截断文件在此抛错
             frame = ImageOps.exif_transpose(img)
-            frame.thumbnail(
-                (AVATAR_OUTPUT_SIZE, AVATAR_OUTPUT_SIZE), Image.LANCZOS
-            )
+            frame.thumbnail((AVATAR_OUTPUT_SIZE, AVATAR_OUTPUT_SIZE), Image.LANCZOS)
             if frame.mode in ("RGBA", "LA", "P"):
                 frame = frame.convert("RGBA")
             else:

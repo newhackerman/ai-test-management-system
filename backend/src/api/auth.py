@@ -29,6 +29,12 @@ from ..schemas.auth import LoginRequest, LoginResponse, RegisterRequest
 from ..schemas.user import UserCreate, UserResponse
 from ..services.auth import AuthService
 from ..services.user import UserService
+from ..utils.auth_cookies import (
+    clear_refresh_cookie,
+    get_refresh_cookie,
+    has_csrf_header,
+    set_refresh_cookie,
+)
 from ..utils.auth_rate_limit import (
     check_forgot_password_rate_limit,
     check_login_rate_limit,
@@ -37,6 +43,7 @@ from ..utils.auth_rate_limit import (
     increment_reset_password_failure,
     record_login_failure,
 )
+from ..utils.avatar_image import AvatarImageError, validate_and_reencode_avatar
 from ..utils.error_responses import (
     bad_request_error,
     internal_server_error,
@@ -44,13 +51,6 @@ from ..utils.error_responses import (
     mfa_required_error,
     unauthorized_error,
 )
-from ..utils.auth_cookies import (
-    clear_refresh_cookie,
-    get_refresh_cookie,
-    has_csrf_header,
-    set_refresh_cookie,
-)
-from ..utils.avatar_image import AvatarImageError, validate_and_reencode_avatar
 from ..utils.ip import IPUtils
 from ..utils.jwt import jwt_service
 
@@ -619,9 +619,7 @@ async def upload_profile_avatar(
     filename = f"user_{current_user.id}_{uuid.uuid4().hex}.png"
     file_path = AVATAR_DIR / filename
     old_avatar = current_user.avatar or ""
-    avatar_url = (
-        f"{str(http_request.base_url).rstrip('/')}/static/avatars/{filename}"
-    )
+    avatar_url = f"{str(http_request.base_url).rstrip('/')}/static/avatars/{filename}"
 
     try:
         file_path.write_bytes(png_bytes)

@@ -202,7 +202,6 @@ def test_docs_require_auth_by_default():
 @pytest.fixture(scope="module")
 def client():
     from fastapi.testclient import TestClient
-
     from src.main import app
 
     # No context manager: lifespan (DB init) must not run in unit tests.

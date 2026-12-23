@@ -16,11 +16,9 @@ import json
 import uuid
 from types import SimpleNamespace
 
-import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
-
 from src.api import auth as auth_api
 from src.utils.avatar_image import AvatarImageError, validate_and_reencode_avatar
 from src.utils.error_responses import (
@@ -30,6 +28,8 @@ from src.utils.error_responses import (
 )
 from src.utils.ip import IPUtils
 from src.utils.jwt import jwt_service
+
+import pytest
 
 SECURITY_HEADERS = (
     "x-content-type-options",
@@ -119,9 +119,21 @@ class _FakeDB:
 def _fake_user():
     fields = dict.fromkeys(
         [
-            "nickname", "phone", "bio", "gender", "birthday", "location",
-            "website", "language", "timezone", "theme", "last_login_at",
-            "last_login_ip", "password_updated_at", "created_at", "updated_at",
+            "nickname",
+            "phone",
+            "bio",
+            "gender",
+            "birthday",
+            "location",
+            "website",
+            "language",
+            "timezone",
+            "theme",
+            "last_login_at",
+            "last_login_ip",
+            "password_updated_at",
+            "created_at",
+            "updated_at",
         ]
     )
     return SimpleNamespace(
@@ -224,10 +236,13 @@ def test_login_failures_rate_limited_per_account(monkeypatch):
     ]
     assert codes[:3] == [401, 401, 401]
     assert codes[3] == 429
-    assert "Retry-After" in client.post(
-        "/api/v1/auth/login",
-        json={"username": username, "password": "wrong-password"},
-    ).headers
+    assert (
+        "Retry-After"
+        in client.post(
+            "/api/v1/auth/login",
+            json={"username": username, "password": "wrong-password"},
+        ).headers
+    )
 
 
 def test_successful_logins_not_rate_limited(monkeypatch):
@@ -257,8 +272,7 @@ def test_register_rate_limited_per_email(monkeypatch):
         "captcha_key": "k",
     }
     codes = [
-        client.post("/api/v1/auth/register", json=payload).status_code
-        for _ in range(3)
+        client.post("/api/v1/auth/register", json=payload).status_code for _ in range(3)
     ]
     assert codes == [200, 200, 429]
 
@@ -278,9 +292,7 @@ def test_rate_limit_can_be_disabled(monkeypatch):
 
 def _request(peer, xff=None):
     headers = {"x-forwarded-for": xff} if xff else {}
-    return SimpleNamespace(
-        client=SimpleNamespace(host=peer), headers=headers
-    )
+    return SimpleNamespace(client=SimpleNamespace(host=peer), headers=headers)
 
 
 def test_x_forwarded_for_ignored_from_untrusted_peer(monkeypatch):
@@ -292,9 +304,14 @@ def test_x_forwarded_for_ignored_from_untrusted_peer(monkeypatch):
 def test_x_forwarded_for_trusted_from_configured_proxy(monkeypatch):
     monkeypatch.setenv("TRUSTED_PROXIES", "10.0.0.0/8")
     monkeypatch.delenv("TRUST_PROXY_HEADERS", raising=False)
-    assert IPUtils.get_client_ip(_request("10.1.2.3", "198.51.100.7, 10.1.2.3")) == "198.51.100.7"
+    assert (
+        IPUtils.get_client_ip(_request("10.1.2.3", "198.51.100.7, 10.1.2.3"))
+        == "198.51.100.7"
+    )
     # Same header from outside the trusted range is still ignored.
-    assert IPUtils.get_client_ip(_request("203.0.113.9", "198.51.100.7")) == "203.0.113.9"
+    assert (
+        IPUtils.get_client_ip(_request("203.0.113.9", "198.51.100.7")) == "203.0.113.9"
+    )
 
 
 # ---------------------------------------------------------------- B-11
@@ -333,10 +350,19 @@ def _assert_register_422(main_client):
 
 def test_sanitize_validation_errors_redacts_sensitive_input():
     errors = [
-        {"loc": ("body", "password"), "msg": "too short", "type": "x", "input": "hunter2"},
+        {
+            "loc": ("body", "password"),
+            "msg": "too short",
+            "type": "x",
+            "input": "hunter2",
+        },
         {"loc": ("body", "username"), "msg": "too short", "type": "x", "input": "ab"},
-        {"loc": ("body",), "msg": "bad", "type": "x",
-         "input": {"username": "alice", "password": "hunter2"}},
+        {
+            "loc": ("body",),
+            "msg": "bad",
+            "type": "x",
+            "input": {"username": "alice", "password": "hunter2"},
+        },
     ]
     cleaned = sanitize_validation_errors(errors)
     assert "input" not in cleaned[0]
@@ -347,8 +373,12 @@ def test_sanitize_validation_errors_redacts_sensitive_input():
 def test_sanitize_server_error_detail():
     assert sanitize_server_error_detail("sql error near ...", 500) == "服务器内部错误"
     cleaned = sanitize_server_error_detail(
-        {"message": "头像上传失败", "detail": "db exploded", "code": 500,
-         "error_code": "INTERNAL_SERVER_ERROR"},
+        {
+            "message": "头像上传失败",
+            "detail": "db exploded",
+            "code": 500,
+            "error_code": "INTERNAL_SERVER_ERROR",
+        },
         500,
     )
     assert cleaned == {
@@ -364,22 +394,28 @@ def test_http_exception_handler_sanitises_5xx_keeps_4xx():
     from src.main import http_exception_handler
 
     request = SimpleNamespace(url=SimpleNamespace(path="/api/v1/x"))
-    resp = asyncio.run(http_exception_handler(
-        request, HTTPException(status_code=500, detail="SELECT * FROM users; boom")
-    ))
+    resp = asyncio.run(
+        http_exception_handler(
+            request, HTTPException(status_code=500, detail="SELECT * FROM users; boom")
+        )
+    )
     assert resp.status_code == 500
     assert b"SELECT" not in resp.body
     assert json.loads(resp.body)["detail"] == "服务器内部错误"
 
-    resp = asyncio.run(http_exception_handler(
-        request, internal_server_error("业务处理失败", "internal db detail")
-    ))
+    resp = asyncio.run(
+        http_exception_handler(
+            request, internal_server_error("业务处理失败", "internal db detail")
+        )
+    )
     body = json.loads(resp.body)
     assert body["detail"]["message"] == "业务处理失败"
     assert "internal db detail" not in resp.body.decode()
 
-    resp = asyncio.run(http_exception_handler(
-        request, HTTPException(status_code=400, detail="用户名已存在")
-    ))
+    resp = asyncio.run(
+        http_exception_handler(
+            request, HTTPException(status_code=400, detail="用户名已存在")
+        )
+    )
     assert resp.status_code == 400
     assert json.loads(resp.body)["detail"] == "用户名已存在"

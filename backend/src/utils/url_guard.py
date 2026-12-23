@@ -138,9 +138,7 @@ def resolve_public_url(
             # 2130706433 / 0177.0.0.1 to 127.0.0.1, so they are
             # caught here even though they are not IP literals.
             if not _is_global(ipaddress.ip_address(ip_text)):
-                raise UnsafeUrlError(
-                    f"主机名 {host} 解析到非公网地址，已拒绝请求"
-                )
+                raise UnsafeUrlError(f"主机名 {host} 解析到非公网地址，已拒绝请求")
     return url.strip(), ips
 
 
@@ -293,9 +291,11 @@ def pinned_aiohttp_connector(url: str, ips: List[str]):
                         "hostname": hostname,
                         "host": ip,
                         "port": port,
-                        "family": socket.AF_INET6
-                        if isinstance(ip_obj, ipaddress.IPv6Address)
-                        else socket.AF_INET,
+                        "family": (
+                            socket.AF_INET6
+                            if isinstance(ip_obj, ipaddress.IPv6Address)
+                            else socket.AF_INET
+                        ),
                         "proto": 0,
                         "flags": socket.AI_NUMERICHOST,
                     }

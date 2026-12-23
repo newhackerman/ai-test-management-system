@@ -186,9 +186,7 @@ def sanitize_server_error_detail(detail, status_code: int):
     """5xx detail 脱敏；保留 APIError 的通用 message/code/error_code。"""
     if isinstance(detail, dict):
         cleaned = {
-            k: detail[k]
-            for k in ("message", "code", "error_code")
-            if k in detail
+            k: detail[k] for k in ("message", "code", "error_code") if k in detail
         }
         cleaned.setdefault("message", "服务器内部错误")
         cleaned.setdefault("code", status_code)

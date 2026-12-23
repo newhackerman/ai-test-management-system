@@ -220,7 +220,6 @@ async def increment_reset_password_failure(request) -> None:
         logger.error("记录重置失败计数异常 ip=%s: %s", client_ip, e)
 
 
-
 # ── 登录 / 注册限流（B-10）────────────────────────────────────────
 # 登录只计失败尝试：正常登录（含 qa 批量登录）不计数、不误伤；
 # 预检在校验凭据前，任一维度失败计数达阈值即 429。维度：
@@ -262,7 +261,9 @@ def _normalize_account(account: str) -> str:
     return (account or "").strip().lower()[:120]
 
 
-async def _peek_counter(redis_client, key: str, max_requests: int, window: int, message: str) -> None:
+async def _peek_counter(
+    redis_client, key: str, max_requests: int, window: int, message: str
+) -> None:
     try:
         current = await redis_client.get(key)
         if current is not None and int(current) >= max_requests:
@@ -307,9 +308,15 @@ async def check_login_rate_limit(request, username: str) -> None:
     ip_key, acct_key, both_key = _login_keys(request, username)
     redis_client = await get_redis_client()
     message = "登录尝试过于频繁，请稍后再试"
-    await _peek_counter(redis_client, ip_key, _rate_int("LOGIN_FAIL_IP_MAX", 30), window, message)
-    await _peek_counter(redis_client, acct_key, _rate_int("LOGIN_FAIL_ACCOUNT_MAX", 10), window, message)
-    await _peek_counter(redis_client, both_key, _rate_int("LOGIN_FAIL_ACCOUNT_MAX", 10), window, message)
+    await _peek_counter(
+        redis_client, ip_key, _rate_int("LOGIN_FAIL_IP_MAX", 30), window, message
+    )
+    await _peek_counter(
+        redis_client, acct_key, _rate_int("LOGIN_FAIL_ACCOUNT_MAX", 10), window, message
+    )
+    await _peek_counter(
+        redis_client, both_key, _rate_int("LOGIN_FAIL_ACCOUNT_MAX", 10), window, message
+    )
 
 
 async def record_login_failure(request, username: str) -> None:
@@ -344,6 +351,7 @@ async def check_register_rate_limit(request, email: str) -> None:
         window,
         message,
     )
+
 
 __all__ = [
     "check_forgot_password_rate_limit",
