@@ -257,7 +257,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
       version: 1,
       migrate: (persistedState: any) => {
         if (persistedState && typeof persistedState === 'object') {
-          const { token, refreshToken, ...rest } = persistedState
+          const { token: _token, refreshToken: _refreshToken, ...rest } = persistedState
           return rest
         }
         return persistedState

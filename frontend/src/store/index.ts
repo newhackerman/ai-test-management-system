@@ -39,7 +39,7 @@ const persistConfig = {
   // F-01: strip any tokens persisted by older builds on rehydrate.
   migrate: async (state: any) => {
     if (state?.auth && typeof state.auth === 'object') {
-      const { token, refreshToken, isAuthenticated, ...authRest } = state.auth;
+      const { token: _token, refreshToken: _refreshToken, isAuthenticated: _isAuthenticated, ...authRest } = state.auth;
       return { ...state, auth: authRest };
     }
     return state;

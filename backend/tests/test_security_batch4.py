@@ -16,14 +16,14 @@ AuthService (real JWTs via jwt_service, in-memory session set), so no
 database or running instance is touched.
 """
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
 from src.api import auth as auth_api
 from src.utils.auth_cookies import REFRESH_COOKIE_NAME
 from src.utils.html_sanitize import _sanitize_fallback, sanitize_rich_text
 from src.utils.jwt import jwt_service
-
-import pytest
 
 CSRF = {"X-Requested-With": "XMLHttpRequest"}
 XSS_PAYLOADS = [

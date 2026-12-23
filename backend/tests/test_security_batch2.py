@@ -22,13 +22,12 @@ current user, so permission resolution runs against real grant rows.
 import json
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
-
-import pytest
 
 ADMIN = SimpleNamespace(id=1, username="admin", is_superuser=True)
 PLAIN = SimpleNamespace(id=2, username="plain", is_superuser=False)

@@ -16,9 +16,11 @@ import json
 import uuid
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
+
 from src.api import auth as auth_api
 from src.utils.avatar_image import AvatarImageError, validate_and_reencode_avatar
 from src.utils.error_responses import (
@@ -28,8 +30,6 @@ from src.utils.error_responses import (
 )
 from src.utils.ip import IPUtils
 from src.utils.jwt import jwt_service
-
-import pytest
 
 SECURITY_HEADERS = (
     "x-content-type-options",

@@ -162,7 +162,7 @@ const persistConfig = {
   whitelist: ['userInfo'],
   migrate: async (state: any) => {
     if (state && typeof state === 'object') {
-      const { token, refreshToken, isAuthenticated, ...rest } = state;
+      const { token: _token, refreshToken: _refreshToken, isAuthenticated: _isAuthenticated, ...rest } = state;
       return rest;
     }
     return state;

@@ -18,11 +18,11 @@ import json
 import socket
 import uuid
 
+import pytest
 from sqlalchemy import event, insert
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from src.utils.url_guard import UnsafeUrlError, validate_public_url
 
-import pytest
+from src.utils.url_guard import UnsafeUrlError, validate_public_url
 
 # ---------------------------------------------------------------- B-04
 
