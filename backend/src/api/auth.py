@@ -31,8 +31,11 @@ from ..services.auth import AuthService
 from ..services.user import UserService
 from ..utils.auth_rate_limit import (
     check_forgot_password_rate_limit,
+    check_login_rate_limit,
+    check_register_rate_limit,
     check_reset_password_rate_limit,
     increment_reset_password_failure,
+    record_login_failure,
 )
 from ..utils.error_responses import (
     bad_request_error,
@@ -47,6 +50,7 @@ from ..utils.auth_cookies import (
     has_csrf_header,
     set_refresh_cookie,
 )
+from ..utils.avatar_image import AvatarImageError, validate_and_reencode_avatar
 from ..utils.ip import IPUtils
 from ..utils.jwt import jwt_service
 
@@ -199,6 +203,8 @@ async def login(
     auth_service: AuthService = Depends(get_auth_service),
 ):
     """用户登录"""
+    # B-10：IP+账号双维度失败限流预检（超限 429，成功不计数）
+    await check_login_rate_limit(http_request, request.username)
     client_ip = IPUtils.get_client_ip(http_request)
     user_agent = http_request.headers.get("user-agent", "")
 
@@ -213,6 +219,8 @@ async def login(
         )
 
         if not result["success"]:
+            if result.get("error_code") != "MFA_REQUIRED":
+                await record_login_failure(http_request, request.username)
             # 账户被锁定返回 423（RFC 4918），与 401 凭据错误区分开；
             # 其余失败（用户不存在/密码错误/其他非 ACTIVE 状态）仍返回 401。
             if result.get("error_code") == "ACCOUNT_LOCKED":
@@ -516,6 +524,7 @@ async def update_user_profile(
     request: dict,
     current_user: User = Depends(get_current_user),
     user_service: UserService = Depends(get_user_service),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """Update current user's profile and preferences."""
     if not current_user:
@@ -554,7 +563,7 @@ async def update_user_profile(
 
     try:
         updated_user = await user_service.update_user(current_user.id, update_data)
-        return await get_user_profile(updated_user)
+        return await get_user_profile(updated_user, db)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
@@ -568,22 +577,27 @@ async def upload_profile_avatar(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     user_service: UserService = Depends(get_user_service),
+    db: AsyncSession = Depends(get_async_session),
 ):
-    """Upload the current user's avatar and persist the resulting URL."""
+    """Upload the current user's avatar and persist the resulting URL.
+
+    B-09：不只信 Content-Type——魔数嗅探 + PIL 完整解码 + 统一重编码
+    为 PNG 后才落盘；内容不合法返回 400 且不改用户头像（不留坏 URL）。
+    文件名仍由服务端生成，路径穿越不成立。
+    """
     if not current_user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录用户"
         )
 
     content_type = (file.content_type or "").lower()
-    extension = ALLOWED_AVATAR_TYPES.get(content_type)
-    if not extension:
+    if content_type not in ALLOWED_AVATAR_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="只能上传 JPG、PNG、WEBP 或 GIF 图片",
         )
 
-    content = await file.read()
+    content = await file.read(MAX_AVATAR_SIZE + 1)
     if not content:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="头像文件不能为空"
@@ -593,37 +607,57 @@ async def upload_profile_avatar(
             status_code=status.HTTP_400_BAD_REQUEST, detail="头像文件不能超过 5MB"
         )
 
+    try:
+        png_bytes = validate_and_reencode_avatar(content, content_type)
+    except AvatarImageError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="头像文件内容不是有效的图片",
+        )
+
     AVATAR_DIR.mkdir(parents=True, exist_ok=True)
-    filename = f"user_{current_user.id}_{uuid.uuid4().hex}{extension}"
+    filename = f"user_{current_user.id}_{uuid.uuid4().hex}.png"
     file_path = AVATAR_DIR / filename
+    old_avatar = current_user.avatar or ""
+    avatar_url = (
+        f"{str(http_request.base_url).rstrip('/')}/static/avatars/{filename}"
+    )
 
     try:
-        file_path.write_bytes(content)
-
-        old_avatar = current_user.avatar or ""
-        if "/static/avatars/" in old_avatar:
-            old_filename = old_avatar.rsplit("/static/avatars/", 1)[-1]
-            old_path = AVATAR_DIR / os.path.basename(old_filename)
-            if old_path.exists() and old_path != file_path:
-                old_path.unlink()
-
-        avatar_url = (
-            f"{str(http_request.base_url).rstrip('/')}/static/avatars/{filename}"
-        )
+        file_path.write_bytes(png_bytes)
         updated_user = await user_service.update_user(
             current_user.id, {"avatar": avatar_url}
         )
-        response = await get_user_profile(updated_user)
-        response["success"] = True
-        response["avatar_url"] = avatar_url
-        return response
+        # 此前 get_user_profile(updated_user) 漏传 db，Depends 对象被当
+        # session 用必抛错：文件被删但头像 URL 已落库，留坏 URL 且 500
+        # 泄露内部错误。显式传 db 修复该注入 bug。
+        response = await get_user_profile(updated_user, db)
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"头像上传失败: {e}")
         if file_path.exists():
             file_path.unlink()
-        raise internal_server_error("头像上传失败", str(e))
+        # 回滚头像 URL，避免指向已删除文件
+        try:
+            await user_service.update_user(
+                current_user.id, {"avatar": old_avatar or None}
+            )
+        except Exception:
+            logger.exception("头像 URL 回滚失败 user_id=%s", current_user.id)
+        raise internal_server_error("头像上传失败")
+
+    # 成功后才删旧头像文件
+    if "/static/avatars/" in old_avatar:
+        old_path = AVATAR_DIR / os.path.basename(
+            old_avatar.rsplit("/static/avatars/", 1)[-1]
+        )
+        if old_path.exists() and old_path != file_path:
+            old_path.unlink()
+
+    response["success"] = True
+    response["avatar_url"] = avatar_url
+    return response
 
 
 @router.post("/register")
@@ -633,6 +667,8 @@ async def register(
     auth_service: AuthService = Depends(get_auth_service),
 ):
     """用户注册"""
+    # B-10：IP+邮箱双维度注册限流（超限 429）
+    await check_register_rate_limit(http_request, request.email)
     client_ip = IPUtils.get_client_ip(http_request)
 
     try:

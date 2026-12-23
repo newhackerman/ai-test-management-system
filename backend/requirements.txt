@@ -80,3 +80,4 @@ PyJWT
 python-magic
 psutil
 scikit-learn
+Pillow  # 头像解码重编码（B-09）；此前仅经 qrcode[pil] 传递引入

@@ -12,7 +12,9 @@ import {
 const API_PREFIX = '/api/v1'
 
 const normalizeBaseURL = (url?: string) => {
-  const baseURL = url || 'http://localhost:8000'
+  // F-02: no baked localhost fallback; empty = same-origin relative
+  // (vite dev proxy / nginx reverse proxy), or VITE_API_BASE_URL.
+  const baseURL = url || import.meta.env.VITE_API_BASE_URL || ''
   return baseURL.replace(/\/api\/v1\/?$/, '').replace(/\/$/, '')
 }
 

@@ -135,6 +135,22 @@ class Settings(BaseSettings):
     # 显式设置 DOCS_REQUIRE_AUTH=false 后重启。
     DOCS_REQUIRE_AUTH: bool = True
 
+    # 认证限流（B-10）：登录失败 / 注册尝试的 IP+账号双维度限流。
+    # AUTH_RATE_LIMIT_ENABLED=false 可整体关闭（qa/压测环境）；
+    # 阈值均可经同名环境变量调整。登录只计失败尝试，正常登录不计数。
+    AUTH_RATE_LIMIT_ENABLED: bool = True
+    LOGIN_FAIL_IP_MAX: int = 30
+    LOGIN_FAIL_ACCOUNT_MAX: int = 10
+    LOGIN_FAIL_WINDOW_SECONDS: int = 300
+    REGISTER_IP_MAX: int = 60
+    REGISTER_EMAIL_MAX: int = 10
+    REGISTER_WINDOW_SECONDS: int = 3600
+    # 可信反向代理（B-10）：仅当直连对端 IP 命中 TRUSTED_PROXIES
+    # （逗号分隔 IP/CIDR）或显式 TRUST_PROXY_HEADERS=true 时才采信
+    # X-Forwarded-For，否则一律用直连 IP，防伪造头绕过限流/审计。
+    TRUSTED_PROXIES: str = ""
+    TRUST_PROXY_HEADERS: bool = False
+
     # API路由前缀配置（可从环境变量覆盖）
     API_AUTH_PREFIX: str = "/auth"
     API_USERS_PREFIX: str = "/users"

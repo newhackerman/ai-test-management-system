@@ -3,7 +3,19 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 
 // https://vitejs.dev/config/
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command }) => {
+  // F-02: warn (not fail, to keep CI green) when building without an
+  // injected API base: the bundle then uses same-origin relative paths
+  // and requires a reverse proxy for /api (nginx.default.conf / vite
+  // dev proxy). Cross-origin deployments must pass
+  // VITE_API_BASE_URL=https://api.example.com at build time.
+  if (command === 'build' && !process.env.VITE_API_BASE_URL) {
+    console.warn(
+      '[F-02] VITE_API_BASE_URL not set: building same-origin bundle; ' +
+        'ensure /api is reverse-proxied, or inject VITE_API_BASE_URL.'
+    )
+  }
+  return {
   plugins: [react()],
   ...(command === 'build'
     ? {
@@ -64,4 +76,5 @@ export default defineConfig(({ command }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version),
   },
-}))
+  }
+})

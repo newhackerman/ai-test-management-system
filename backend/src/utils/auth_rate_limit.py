@@ -16,6 +16,7 @@
 """
 
 import logging
+import os
 from typing import Optional
 
 from fastapi import HTTPException, status
@@ -219,8 +220,136 @@ async def increment_reset_password_failure(request) -> None:
         logger.error("记录重置失败计数异常 ip=%s: %s", client_ip, e)
 
 
+
+# ── 登录 / 注册限流（B-10）────────────────────────────────────────
+# 登录只计失败尝试：正常登录（含 qa 批量登录）不计数、不误伤；
+# 预检在校验凭据前，任一维度失败计数达阈值即 429。维度：
+#   IP（防单源撞库/喷洒）、账号（防分布式打同一账号）、IP+账号。
+# 注册计全部尝试：IP（防批量注册）+ 邮箱（防同邮箱刷）。
+# 阈值/开关经环境变量或 settings 配置，AUTH_RATE_LIMIT_ENABLED=false
+# 整体关闭（qa/压测环境）。Redis 不可用时退回内存计数（见模块头）。
+
+
+def _rate_config(name: str, default):
+    raw = os.getenv(name)
+    if raw is not None:
+        return raw
+    try:
+        from ..core.config import get_settings
+
+        return getattr(get_settings(), name, default)
+    except Exception:
+        return default
+
+
+def _rate_enabled() -> bool:
+    return str(_rate_config("AUTH_RATE_LIMIT_ENABLED", True)).strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+
+
+def _rate_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(_rate_config(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_account(account: str) -> str:
+    return (account or "").strip().lower()[:120]
+
+
+async def _peek_counter(redis_client, key: str, max_requests: int, window: int, message: str) -> None:
+    try:
+        current = await redis_client.get(key)
+        if current is not None and int(current) >= max_requests:
+            logger.warning("认证限流触发 key=%s count=%s", key, current)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=message,
+                headers={"Retry-After": str(window)},
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("认证限流预检失败 key=%s: %s", key, e)
+
+
+async def _bump_counter(redis_client, key: str, window: int) -> None:
+    try:
+        current = await redis_client.get(key)
+        if current is None:
+            await redis_client.setex(key, window, 1)
+        else:
+            await redis_client.setex(key, window, str(int(current) + 1))
+    except Exception as e:
+        logger.error("认证限流计数失败 key=%s: %s", key, e)
+
+
+def _login_keys(request, username: str):
+    client_ip = IPUtils.get_client_ip(request)
+    account = _normalize_account(username)
+    return (
+        f"rate_limit:login_fail_ip:{client_ip}",
+        f"rate_limit:login_fail_acct:{account}",
+        f"rate_limit:login_fail_ip_acct:{client_ip}:{account}",
+    )
+
+
+async def check_login_rate_limit(request, username: str) -> None:
+    """登录前预检：失败计数任一维度达阈值抛 429。"""
+    if not _rate_enabled():
+        return
+    window = _rate_int("LOGIN_FAIL_WINDOW_SECONDS", 300)
+    ip_key, acct_key, both_key = _login_keys(request, username)
+    redis_client = await get_redis_client()
+    message = "登录尝试过于频繁，请稍后再试"
+    await _peek_counter(redis_client, ip_key, _rate_int("LOGIN_FAIL_IP_MAX", 30), window, message)
+    await _peek_counter(redis_client, acct_key, _rate_int("LOGIN_FAIL_ACCOUNT_MAX", 10), window, message)
+    await _peek_counter(redis_client, both_key, _rate_int("LOGIN_FAIL_ACCOUNT_MAX", 10), window, message)
+
+
+async def record_login_failure(request, username: str) -> None:
+    """登录失败后计数（成功不计数）。"""
+    if not _rate_enabled():
+        return
+    window = _rate_int("LOGIN_FAIL_WINDOW_SECONDS", 300)
+    redis_client = await get_redis_client()
+    for key in _login_keys(request, username):
+        await _bump_counter(redis_client, key, window)
+
+
+async def check_register_rate_limit(request, email: str) -> None:
+    """注册限流：IP + 邮箱双维度，计全部尝试，超限抛 429。"""
+    if not _rate_enabled():
+        return
+    window = _rate_int("REGISTER_WINDOW_SECONDS", 3600)
+    client_ip = IPUtils.get_client_ip(request)
+    redis_client = await get_redis_client()
+    message = "注册请求过于频繁，请稍后再试"
+    await _check_counter(
+        redis_client,
+        f"rate_limit:register_ip:{client_ip}",
+        _rate_int("REGISTER_IP_MAX", 60),
+        window,
+        message,
+    )
+    await _check_counter(
+        redis_client,
+        f"rate_limit:register_email:{_normalize_email(email)}",
+        _rate_int("REGISTER_EMAIL_MAX", 10),
+        window,
+        message,
+    )
+
 __all__ = [
     "check_forgot_password_rate_limit",
     "check_reset_password_rate_limit",
     "increment_reset_password_failure",
+    "check_login_rate_limit",
+    "record_login_failure",
+    "check_register_rate_limit",
 ]

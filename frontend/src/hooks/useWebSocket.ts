@@ -30,8 +30,12 @@ interface UseWebSocketReturn {
 }
 
 const getDefaultWebSocketUrl = () => {
-  const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
-  const wsBaseUrl = apiBaseUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
+  // F-02: without VITE_API_BASE_URL, derive from page origin (same-origin
+  // proxy) instead of a baked localhost address.
+  const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+  const wsBaseUrl = apiBaseUrl
+    ? apiBaseUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:')
+    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
   return `${wsBaseUrl}/api/v1/ai-websocket/ws/ai-assistant`;
 };
 
