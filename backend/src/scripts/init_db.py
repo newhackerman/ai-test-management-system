@@ -19,6 +19,10 @@ from ..models.base import Base
 from ..models.permission import Permission, RolePermission
 from ..models.role import Role
 from ..models.user import User, UserLog, UserRole, UserSession
+from ..utils.initial_credentials import (
+    announce_initial_admin_password,
+    resolve_initial_admin_password,
+)
 from ..utils.password import password_service
 
 
@@ -49,7 +53,8 @@ def create_admin_user():
             return
 
         # 创建管理员用户
-        salt, password_hash = password_service.hash_password("admin123")
+        initial_password, generated = resolve_initial_admin_password()
+        salt, password_hash = password_service.hash_password(initial_password)
 
         admin_user = User(
             username="admin",
@@ -68,8 +73,8 @@ def create_admin_user():
 
         print("管理员用户创建成功")
         print("用户名: admin")
-        print("密码: admin123")
 
+        announce_initial_admin_password(initial_password, generated)
     except Exception as e:
         print(f"创建管理员用户失败: {e}")
         db.rollback()

@@ -45,6 +45,7 @@
     "clsx": "^2.1.1",
     "d3": "^7.9.0",
     "date-fns": "^2.30.0",
+    "dompurify": "^3.5.2",
     "echarts": "^6.1.0",
     "echarts-for-react": "^3.1.0",
     "framer-motion": "^10.16.5",
@@ -115,7 +116,7 @@
     ]
   },
   "overrides": {
-    "dompurify": "^3.5.1",
+    "dompurify": "$dompurify",
     "minimatch@9.0.3": "^11.0.10",
     "katex": "$katex"
   }

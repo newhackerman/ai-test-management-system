@@ -59,7 +59,7 @@ cd qa-automation
 |-----|---------|---------|
 | `QA_BASE_URL` | `http://127.0.0.1:8000` | backend base URL |
 | `QA_ADMIN_USER` | `admin` | admin username |
-| `QA_ADMIN_PASSWORD` | `TEST@test1` | admin password |
+| `QA_ADMIN_PASSWORD` | *(env / backend/.env, no default)* | admin password |
 | `QA_TIMEOUT` | `15` | per-request timeout (s) |
 
 ## Extending

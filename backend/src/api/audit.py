@@ -30,6 +30,10 @@ from ..models.config import (
 )
 from ..models.user import User
 from ..schemas.config import ApiResponse, ConfigAuditCreateRequest, ConfigAuditResponse
+from ..services.auth_dependencies import (
+    require_any_permission_sync,
+    user_has_any_permission_sync,
+)
 from ..services.config_permission import config_permission_service
 from ..utils.jwt import verify_token
 
@@ -101,6 +105,14 @@ def _is_superuser(db: Session, user_id: int) -> bool:
         return False
     row = db.query(User.is_superuser).filter(User.id == user_id).first()
     return bool(row and row[0])
+
+
+def _require_audit_view(db: Session, current_user) -> None:
+    """配置审计读/审权限（B-05）：audit:view / system:config 或超级管理员。
+
+    审计记录含 old/new 配置值，普通登录用户不得读取或审批。
+    """
+    require_any_permission_sync(db, current_user, "audit:view", "system:config")
 
 
 def _audit_usernames(db: Session, user_ids) -> Dict[int, str]:
@@ -231,6 +243,7 @@ async def get_audit_list(
     db: Session = Depends(get_db),
 ):
     """获取审核列表"""
+    _require_audit_view(db, current_user)
     try:
         # 构建过滤条件
         filters = {}
@@ -280,6 +293,7 @@ async def get_pending_audits(
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
     """获取待审核列表"""
+    _require_audit_view(db, current_user)
     try:
         audits = (
             db.query(ConfigAudit)
@@ -308,6 +322,7 @@ async def get_audit_statistics(
     db: Session = Depends(get_db),
 ):
     """获取审核统计信息"""
+    _require_audit_view(db, current_user)
     try:
         query = db.query(ConfigAudit)
         if time_range:
@@ -368,6 +383,7 @@ async def get_audit_detail(
     db: Session = Depends(get_db),
 ):
     """获取审核详情"""
+    _require_audit_view(db, current_user)
     try:
         audit = db.query(ConfigAudit).filter(ConfigAudit.id == audit_id).first()
         if not audit:
@@ -398,6 +414,7 @@ async def approve_audit(
     background_tasks: BackgroundTasks = None,
 ):
     """审核通过"""
+    _require_audit_view(db, current_user)
     try:
         audit = db.query(ConfigAudit).filter(ConfigAudit.id == audit_id).first()
         if not audit:
@@ -441,6 +458,7 @@ async def reject_audit(
     db: Session = Depends(get_db),
 ):
     """审核驳回"""
+    _require_audit_view(db, current_user)
     try:
         if not audit_reason or audit_reason.strip() == "":
             raise HTTPException(
@@ -498,6 +516,9 @@ async def add_audit_comment(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="审核记录不存在"
             )
+        # 仅审核人（audit:view）或申请人本人可评论（B-05）。
+        if audit.apply_user_id != _user_id(current_user):
+            _require_audit_view(db, current_user)
         if _enum_value(audit.audit_status) not in ("PENDING", "IN_REVIEW"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -587,6 +608,7 @@ async def get_audit_history(
     db: Session = Depends(get_db),
 ):
     """获取审核历史"""
+    _require_audit_view(db, current_user)
     try:
         audit = db.query(ConfigAudit).filter(ConfigAudit.id == audit_id).first()
         if not audit:
@@ -708,8 +730,20 @@ async def audit_websocket_endpoint(
         await websocket.close(code=4001, reason="认证令牌无效或已过期")
         return
 
-    await websocket.accept()
+    # 快照含 old/new 配置值，与 REST 读端点同权限（B-05）。
     db = SessionLocal()
+    try:
+        allowed = user_has_any_permission_sync(
+            db, {"id": int(payload["sub"])}, "audit:view", "system:config"
+        )
+    except Exception:
+        allowed = False
+    if not allowed:
+        db.close()
+        await websocket.close(code=4003, reason="需要权限: audit:view")
+        return
+
+    await websocket.accept()
     try:
 
         def _snapshot():

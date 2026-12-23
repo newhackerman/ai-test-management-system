@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import recordingService, { RecordingPlaybackInfo } from '@/services/meeting/recordingService'
 import type { MeetingRecording } from '@/types/meeting'
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
+const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 
 const formatDuration = (seconds?: number) => {
   if (!seconds && seconds !== 0) return '-'

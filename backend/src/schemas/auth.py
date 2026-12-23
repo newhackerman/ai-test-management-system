@@ -25,7 +25,10 @@ class LoginResponse(BaseModel):
     """登录响应模型"""
 
     access_token: str = Field(..., description="访问令牌")
-    refresh_token: str = Field(..., description="刷新令牌")
+    # F-01: browser clients (X-Requested-With header) receive the
+    # refresh token only via HttpOnly cookie, so this is null for
+    # them; script/API clients still get it in the body.
+    refresh_token: Optional[str] = Field(None, description="刷新令牌")
     token_type: str = Field(default="bearer", description="令牌类型")
     expires_in: int = Field(..., description="访问令牌过期时间（秒）")
     user: dict = Field(..., description="用户信息")

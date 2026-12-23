@@ -124,3 +124,16 @@ frontend/
 1. 由于依赖冲突问题，安装依赖时需要使用 `--legacy-peer-deps` 参数
 2. 开发时请确保后端服务已经启动，并运行在 http://localhost:8000
 3. 修改API地址时，请同时修改 `package.json` 中的 proxy 配置
+## API 地址与部署构建（F-02）
+
+前端不再烘焙 `localhost:8000` 回退地址。两种部署形态二选一：
+
+- **同源反代（默认）**：构建时不传 `VITE_API_BASE_URL`，产物使用相对
+  路径 `/api/...`。本地开发由 vite dev proxy 转发到后端；Docker 部署
+  由 `nginx.default.conf` 把 `/api/`、`/static/` 反代到 `backend:8000`
+  服务。构建日志会打印同源模式警告（不失败）。
+- **跨域直连**：构建时必须注入真实地址，例如
+  `VITE_API_BASE_URL=https://api.example.com npm run build`，或 Docker
+  `--build-arg VITE_API_BASE_URL=https://api.example.com`。未注入又没有
+  反代时，浏览器请求会落到前端同源 `/api` 并 404——这是有意行为，
+  不再静默请求访问者本机。

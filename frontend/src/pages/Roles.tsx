@@ -1,4 +1,5 @@
 ﻿import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { getAccessToken } from '@/lib/auth-token-store'
 import {
   Badge,
   Button,
@@ -35,7 +36,7 @@ const { Search } = Input
 const { TextArea } = Input
 const { Text } = Typography
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '')
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 
 interface Role {
   id: number
@@ -100,19 +101,8 @@ const ROLE_NAME_MAP: Record<string, string> = {
   READONLY_USER: '只读用户',
 }
 
-const getAuthToken = () => {
-  const legacyToken = localStorage.getItem('auth-access-token') || localStorage.getItem('token') || localStorage.getItem('auth_token')
-  if (legacyToken) return legacyToken
-
-  const authStorage = localStorage.getItem('auth-storage')
-  if (!authStorage) return null
-
-  try {
-    return JSON.parse(authStorage)?.state?.token || null
-  } catch {
-    return null
-  }
-}
+// F-01: access token from memory only.
+const getAuthToken = () => getAccessToken()
 
 const apiFetch = async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
   const token = getAuthToken()

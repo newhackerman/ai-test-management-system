@@ -47,7 +47,7 @@ DEBUG=True
 DATABASE_URL="mysql+asyncmy://user:password@localhost:3306/aitestdb"
 REDIS_URL="redis://localhost:6379/0"
 
-SECRET_KEY="your-secret-key"
+JWT_SECRET_KEY="your-secret-key"
 ALGORITHM="HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES=30
 

@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 
 import type { AppError } from '@/types'
 import { ERROR_CODES } from './constants'
+import { clearAccessToken, clearLegacyPersistedTokens } from './auth-token-store'
 import { getErrorMessage } from './utils'
 
 export class AppException extends Error {
@@ -155,10 +156,9 @@ export class ErrorHandler {
   }
 
   private handleAuthError() {
+    clearAccessToken()
+    clearLegacyPersistedTokens()
     localStorage.removeItem('auth-storage')
-    localStorage.removeItem('auth-access-token')
-    localStorage.removeItem('auth-refresh-token')
-    localStorage.removeItem('auth-token-expiry')
     localStorage.removeItem('auth-user')
     window.dispatchEvent(new CustomEvent('auth:logout'))
 

@@ -269,6 +269,13 @@ ensure_tables() {
         return 0
     fi
     log "tables=$tables admin=$admin permissions=$perms roles=$roles, rebuilding database..."
+    # B-01: 初始 admin 密码无内置默认值。backend/.env 里配了
+    # ADMIN_PASSWORD 就透传给 rebuild_db.py（看护恢复后口令不变）；
+    # 没配则 rebuild_db.py 随机生成并打印一次到恢复日志。
+    local admin_pw
+    admin_pw="$(env_val ADMIN_PASSWORD)"
+    if [ -n "$admin_pw" ]; then export ADMIN_PASSWORD="$admin_pw"; fi
+    unset admin_pw
     if "$BACKEND_DIR/venv/bin/python" "$SCRIPT_DIR/rebuild_db.py" >>"$LOG_FILE" 2>&1; then
         repaired "rebuilt database (tables + seed)"
         restore_latest_backup

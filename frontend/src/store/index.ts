@@ -34,7 +34,16 @@ const rootReducer = combineReducers({
 const persistConfig = {
   key: 'root',
   storage,
+  version: 1,
   whitelist: ['auth', 'theme'], // 只持久化 auth 和 theme reducer
+  // F-01: strip any tokens persisted by older builds on rehydrate.
+  migrate: async (state: any) => {
+    if (state?.auth && typeof state.auth === 'object') {
+      const { token: _token, refreshToken: _refreshToken, isAuthenticated: _isAuthenticated, ...authRest } = state.auth;
+      return { ...state, auth: authRest };
+    }
+    return state;
+  },
 };
 
 // 创建持久化 reducer

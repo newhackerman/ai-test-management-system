@@ -27,7 +27,7 @@ def get_db_connection():
         host=os.getenv("DB_HOST", "localhost"),
         port=int(os.getenv("DB_PORT", 3306)),
         user=os.getenv("DB_USER", "aitest"),
-        password=os.getenv("DB_PASSWORD", "AItestdb123"),
+        password=os.getenv("DB_PASSWORD", ""),  # 必填：经环境变量注入，无内置默认口令
         database=os.getenv("DB_NAME", "aitestdb"),
         charset="utf8mb4",
         autocommit=False,

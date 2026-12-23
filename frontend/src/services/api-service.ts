@@ -5,40 +5,33 @@
  */
 
 
+import { CSRF_HEADERS, clearAccessToken, clearLegacyPersistedTokens, getAccessToken } from '@/lib/auth-token-store'
+
 class ApiService {
   private baseURL: string
   
   constructor() {
-    this.baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+    this.baseURL = import.meta.env.VITE_API_BASE_URL || ''
   }
 
   private getAuthHeaders(): HeadersInit {
-    const authStorage = localStorage.getItem('auth-storage')
     const headers: HeadersInit = {
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      ...CSRF_HEADERS,
     }
-
-    if (authStorage) {
-      try {
-        const authData = JSON.parse(authStorage)
-        const token = authData.state?.token
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`
-        }
-      } catch (error) {
-        console.error('瑙ｆ瀽璁よ瘉鏁版嵁澶辫触:', error)
-      }
+    const token = getAccessToken()
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`
     }
-
     return headers
   }
 
   private async handleResponse<T>(response: Response): Promise<T> {
     if (response.status === 401) {
       // 娓呴櫎璁よ瘉鐘舵€佸苟閲嶅畾鍚戝埌鐧诲綍椤?
+      clearAccessToken()
+      clearLegacyPersistedTokens()
       localStorage.removeItem('auth-storage')
-      localStorage.removeItem('auth-token')
-      localStorage.removeItem('refresh-token')
       sessionStorage.clear()
       window.location.href = '/login'
       throw new Error('登录已过期，请重新登录')

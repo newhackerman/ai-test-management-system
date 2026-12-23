@@ -7,9 +7,12 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .api import api_router
@@ -20,6 +23,10 @@ from .core.fastapi_integration import setup_dependency_injection
 from .core.service_registry import configure_services, initialize_application_services
 from .middleware.performance_middleware import setup_performance_monitoring
 from .utils.config_manager import get_config_manager
+from .utils.error_responses import (
+    sanitize_server_error_detail,
+    sanitize_validation_errors,
+)
 from .utils.jwt import jwt_service
 
 # 获取配置管理器
@@ -45,7 +52,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
     collections_reject_anonymous_requests` 即为此回归）。中间件层兜底拦截。
     """
 
-    # 文档路径默认公开；DOCS_REQUIRE_AUTH=true 时从白名单移除，匿名访问返回 401。
+    # 文档路径默认需鉴权（DOCS_REQUIRE_AUTH 默认 true）；仅显式设为
+    # false（本地开发）时才加入白名单公开访问。
     _DOCS_PATHS = ("/api/v1/openapi.json", "/api/v1/docs", "/api/v1/redoc")
     # 录制下载端点需匿名到达（<video src> 没法带 Authorization 请求头，
     # 靠 ?token= 播放令牌鉴权；端点内自行校验 Bearer 或播放令牌，无凭据
@@ -59,6 +67,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
         "/api/v1/auth/reset-password",
         "/api/v1/auth/verify-email",
         "/api/v1/auth/refresh",
+        # 登出需在 access token 已过期时仍可到达端点：端点内校验
+        # Bearer 或 refresh cookie+CSRF 头，只撤销凭据自身会话，
+        # 无凭据仍 401（F-01）。
+        "/api/v1/auth/logout",
         # 健康检查端点需公开访问（监控/探活），不应要求认证
         "/api/v1/health",
         # AI 文件分享链接需匿名访问（端点内自行校验分享令牌/密码/有效期/次数）
@@ -232,7 +244,7 @@ app = FastAPI(
     title=api_config["project_name"],
     description="AI测试管理系统 - 用户管理模块API",
     version="1.0.0",
-    # DOCS_REQUIRE_AUTH=true 时关闭 FastAPI 内置公开文档路由，改由下方
+    # DOCS_REQUIRE_AUTH 为真（默认）时关闭 FastAPI 内置公开文档路由，改由下方
     # 带 get_current_user 依赖的自定义路由提供（否则内置路由会绕过鉴权）
     openapi_url=(
         None if settings.DOCS_REQUIRE_AUTH else f"{api_config['v1_str']}/openapi.json"
@@ -266,35 +278,72 @@ app.add_middleware(
 # X-Frame-Options / CSP / HSTS / Referrer-Policy。CSP 在 /docs、
 # /redoc、/openapi.json 上跳过——Swagger UI 依赖内联脚本与 CDN，
 # 默认 CSP 会破坏文档页；其余路径一律下发。
+def apply_security_headers(response, path: str):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Strict-Transport-Security"] = (
+        "max-age=31536000; includeSubDomains"
+    )
+    # 注意：实际路径带 /api/v1 前缀，旧元组 ("/docs", ...) 永远匹配不到，
+    # CSP 一直下发到文档页、拦住了 Swagger UI 的 CDN 脚本；这里补上带前缀的路径。
+    if path not in (
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/api/v1/docs",
+        "/api/v1/redoc",
+        "/api/v1/openapi.json",
+    ):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; frame-ancestors 'none'"
+        )
+    return response
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Strict-Transport-Security"] = (
-            "max-age=31536000; includeSubDomains"
-        )
-        # 注意：实际路径带 /api/v1 前缀，旧元组 ("/docs", ...) 永远匹配不到，
-        # CSP 一直下发到文档页、拦住了 Swagger UI 的 CDN 脚本；这里补上带前缀的路径。
-        if request.url.path not in (
-            "/docs",
-            "/redoc",
-            "/openapi.json",
-            "/api/v1/docs",
-            "/api/v1/redoc",
-            "/api/v1/openapi.json",
-        ):
-            response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; frame-ancestors 'none'"
-            )
-        return response
+        return apply_security_headers(response, request.url.path)
 
-
-app.add_middleware(SecurityHeadersMiddleware)
 
 # 全局认证中间件：拦截 /api/v1/* 请求，白名单放行认证/文档端点
 app.add_middleware(AuthMiddleware)
+
+# B-08：Starlette 中间件后加的最外层。此前 SecurityHeaders 先加、
+# Auth 后加，Auth 在最外层短路 401 时安全头五项全缺。改为安全头
+# 最后加（最外层），401/429 等一切短路响应都带齐安全头。
+app.add_middleware(SecurityHeadersMiddleware)
+
+
+# B-11：422 校验错误脱敏——敏感字段（password 等）不回显 input，
+# 结构保持 FastAPI 默认 {"detail": [{loc,msg,type,...}]} 不变。
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": jsonable_encoder(sanitize_validation_errors(exc.errors()))},
+    )
+
+
+# B-11：HTTP 异常统一处理——5xx 的 detail 脱敏（全仓 detail=str(e)
+# 在此收敛，内部异常只进日志）；4xx 业务文案原样透传不误伤前端。
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    detail = exc.detail
+    if exc.status_code >= 500:
+        logger.error(
+            "5xx 响应脱敏 path=%s status=%s detail=%r",
+            request.url.path,
+            exc.status_code,
+            detail,
+        )
+        detail = sanitize_server_error_detail(detail, exc.status_code)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": jsonable_encoder(detail)},
+        headers=getattr(exc, "headers", None),
+    )
 
 
 # 全局异常处理器
@@ -308,13 +357,18 @@ async def global_exception_handler(request: Request, exc: Exception):
     # 异常详情（含 SQL 与参数）只记服务端日志，绝不回吐客户端，
     # 即使 DEBUG 打开也一样，避免信息泄露。
     logger.exception(f"未处理的异常: {exc}")
-    return JSONResponse(
-        status_code=500,
-        content={
-            "code": 500,
-            "message": "服务器内部错误",
-            "detail": None,
-        },
+    # 该处理器位于 ServerErrorMiddleware（用户中间件之外），
+    # 安全头中间件覆盖不到，手动补齐（B-08）。
+    return apply_security_headers(
+        JSONResponse(
+            status_code=500,
+            content={
+                "code": 500,
+                "message": "服务器内部错误",
+                "detail": None,
+            },
+        ),
+        request.url.path,
     )
 
 
@@ -323,7 +377,7 @@ app.include_router(api_router, prefix=api_config["v1_str"])
 
 
 if settings.DOCS_REQUIRE_AUTH:
-    # DOCS_REQUIRE_AUTH=true 时的文档路由：全部要求登录。
+    # DOCS_REQUIRE_AUTH 为真（默认）时的文档路由：全部要求登录。
     # Swagger UI 用 requestInterceptor 从浏览器 localStorage 取 token，
     # 随每次请求（含初始加载 openapi.json）自动带上 Authorization；
     # ReDoc 把 spec 内嵌进页面（它自己发请求时带不上 token）。

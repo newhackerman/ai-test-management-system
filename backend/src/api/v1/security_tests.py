@@ -10,9 +10,7 @@
 
 import json
 import logging
-import ssl
 import urllib.parse
-import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path as FilePath
@@ -40,8 +38,12 @@ from ...core.exceptions import (
 )
 from ...models.user import User
 from ...schemas.base import BaseResponse, PaginatedResponse
-from ...services.auth_dependencies import get_current_user
+from ...services.auth_dependencies import (
+    get_current_user,
+    user_has_any_permission_sync,
+)
 from ...services.test_tools_integration_service import TestToolsIntegrationService
+from ...utils.url_guard import open_public_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/security-tests", tags=["安全测试管理"])
@@ -69,17 +71,56 @@ def _next_id(items: List[Dict[str, Any]]) -> int:
     return max([int(item.get("id", 0)) for item in items] or [0]) + 1
 
 
+# --- B-05 ownership scoping -------------------------------------------------
+# Tests carry created_by; a plain logged-in user only sees/acts on their
+# own records (incl. target_url). Superusers and holders of the matching
+# test:* permission keep team-wide access.
+
+
+def _owns_test(item, current_user) -> bool:
+    try:
+        return int((item or {}).get("created_by") or 0) == int(current_user.id)
+    except (TypeError, ValueError):
+        return False
+
+
+def _require_test_access(db, current_user, item, *codes: str) -> None:
+    if _owns_test(item, current_user):
+        return
+    if user_has_any_permission_sync(db, current_user, *codes):
+        return
+    raise HTTPException(status_code=403, detail=f"需要权限: {codes[0]}")
+
+
+def _require_execution_access(db, current_user, store, execution, *codes: str) -> None:
+    test = next(
+        (
+            item
+            for item in store["tests"]
+            if int(item.get("id") or 0) == int(execution.get("test_id") or 0)
+        ),
+        None,
+    )
+    _require_test_access(db, current_user, test, *codes)
+
+
+def _scope_tests_to_owner(db, current_user, tests):
+    if user_has_any_permission_sync(db, current_user, "test:view"):
+        return tests
+    return [item for item in tests if _owns_test(item, current_user)]
+
+
 def _scan_target(url: str, categories: List[str]) -> Dict[str, Any]:
     vulnerabilities = []
     headers = {}
     status_code = None
     error = None
     try:
-        request = urllib.request.Request(
-            url, headers={"User-Agent": "AI-Test-Management-Security-Scan/1.0"}
-        )
-        with urllib.request.urlopen(
-            request, timeout=8, context=ssl.create_default_context()
+        # B-03: SSRF 校验 + IP 固定 + 重定向逐跳复检，内网目标直接拒绝
+        with open_public_url(
+            url,
+            timeout=8,
+            headers={"User-Agent": "AI-Test-Management-Security-Scan/1.0"},
         ) as response:
             status_code = response.status
             headers = {key.lower(): value for key, value in response.headers.items()}
@@ -371,6 +412,7 @@ async def execute_security_test(
         )
         if not security_test:
             raise HTTPException(status_code=404, detail="安全测试不存在")
+        _require_test_access(db, current_user, security_test, "test:execute")
         start_time = datetime.utcnow()
         scan = _scan_target(
             security_test["target_url"],
@@ -468,6 +510,7 @@ async def get_security_test_results(
         )
         if not execution or not result:
             raise HTTPException(status_code=404, detail="安全测试结果不存在")
+        _require_execution_access(db, current_user, store, execution, "test:view")
         test = next(
             (
                 item
@@ -552,6 +595,7 @@ async def list_security_tests(
     """
     try:
         tests = list(_load_store()["tests"])
+        tests = _scope_tests_to_owner(db, current_user, tests)
         if project_id:
             tests = [
                 item for item in tests if int(item.get("project_id") or 0) == project_id

@@ -1,11 +1,25 @@
-"""Framework settings (env-overridable). No secrets are committed here;
-defaults are the local deployment's documented test credentials."""
+"""Framework settings (env-overridable). No secrets are committed here:
+the admin password comes from QA_ADMIN_PASSWORD, or ADMIN_PASSWORD in
+the gitignored backend/.env (the same value the seed scripts use).
+There is no built-in default password (B-01)."""
 import os
 
 BASE_URL = os.environ.get("QA_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 FRONTEND_URL = os.environ.get("QA_FRONTEND_URL", "http://localhost:3000").rstrip("/")
 ADMIN_USER = os.environ.get("QA_ADMIN_USER", "admin")
-ADMIN_PASSWORD = os.environ.get("QA_ADMIN_PASSWORD", "TEST@test1")
+def _admin_password_from_backend_env() -> str:
+    env_path = os.path.join(os.path.dirname(__file__), "..", "backend", ".env")
+    try:
+        with open(env_path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("ADMIN_PASSWORD="):
+                    return line.strip().split("=", 1)[1].strip("\"'")
+    except OSError:
+        pass
+    return ""
+
+
+ADMIN_PASSWORD = os.environ.get("QA_ADMIN_PASSWORD") or _admin_password_from_backend_env()
 LOGIN_PATH = os.environ.get("QA_LOGIN_PATH", "/api/v1/auth/login")
 LOGOUT_PATH = os.environ.get("QA_LOGOUT_PATH", "/api/v1/auth/logout")
 HEALTH_PATH = os.environ.get("QA_HEALTH_PATH", "/api/v1/health")

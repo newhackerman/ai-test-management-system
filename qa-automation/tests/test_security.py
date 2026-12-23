@@ -35,15 +35,18 @@ def _b64url(data: bytes) -> str:
 
 
 def _read_app_secret() -> str | None:
-    """Read the deployment SECRET_KEY for minting test tokens. Local-only;
+    """Read the deployment JWT_SECRET_KEY (legacy SECRET_KEY fallback)
+    for minting test tokens. Local-only;
     never printed or committed (backend/.env is gitignored)."""
     env_path = os.path.join(os.path.dirname(__file__), "..", "..", "backend", ".env")
     if not os.path.exists(env_path):
         return None
+    values = {}
     for line in open(env_path):
-        if line.startswith("SECRET_KEY="):
-            return line.strip().split("=", 1)[1].strip("\"'")
-    return None
+        for key in ("JWT_SECRET_KEY=", "SECRET_KEY="):
+            if line.startswith(key):
+                values[key] = line.strip().split("=", 1)[1].strip("\"'")
+    return values.get("JWT_SECRET_KEY=") or values.get("SECRET_KEY=")
 
 
 @pytest.fixture(scope="module")
@@ -675,9 +678,9 @@ XSS_PAYLOADS = [
 
 @pytest.mark.parametrize("payload", XSS_PAYLOADS)
 def test_stored_xss_payload_roundtrip(api, payload):
-    """The API stores the raw string (expected for a JSON API); whether
-    it executes is a frontend concern, covered by the E2E XSS test.
-    Here we only assert the API neither executes nor 500s on it."""
+    """B-06: rich-text fields are sanitized on write, so the stored
+    description must not round-trip the raw payload or keep any
+    script/event-handler markup."""
     payload_body = factories.project_payload(project_name=f"QA-XSS-{uuid.uuid4().hex[:6]}")
     payload_body["description"] = payload
     resp = api.post("/api/v1/projects", json=payload_body)
@@ -686,7 +689,10 @@ def test_stored_xss_payload_roundtrip(api, payload):
     try:
         check = api.get(f"/api/v1/projects/{created['id']}")
         assert check.status_code == 200
-        assert check.json().get("description") == payload
+        stored = check.json().get("description") or ""
+        assert stored != payload
+        for marker in ("<script", "onerror", "onload", "<svg", "<img"):
+            assert marker not in stored.lower(), f"{marker} survived sanitization: {stored!r}"
     finally:
         api.delete(f"/api/v1/projects/{created['id']}")
 
@@ -743,12 +749,14 @@ def test_malformed_json_no_stack_leak(api):
     assert "/home/" not in resp.text
 
 
-def test_openapi_exposed_without_auth():
-    """Informational: the full API surface (including admin endpoints)
-    is public without login. Recorded; graded in the report."""
+def test_openapi_requires_auth_by_default(api):
+    """B-07: the full API surface must NOT be public without login
+    (DOCS_REQUIRE_AUTH defaults to true); authenticated access works."""
     resp = _raw("get", f"{BASE_URL}/api/v1/openapi.json")
-    assert resp.status_code == 200
-    assert len(resp.json().get("paths", {})) > 100
+    assert resp.status_code == 401
+    authed = api.get("/api/v1/openapi.json")
+    assert authed.status_code == 200
+    assert len(authed.json().get("paths", {})) > 100
 
 
 def test_cors_evil_origin_rejected():

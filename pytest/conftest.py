@@ -344,11 +344,12 @@ def live_session() -> Iterator["requests.Session"]:
 
 
 @pytest.fixture(scope="session")
-def live_openapi_schema(live_session, base_url: str) -> dict:
+def live_openapi_schema(authenticated_session, base_url: str) -> dict:
     import requests
 
     try:
-        response = live_session.get(f"{base_url}/api/v1/openapi.json", timeout=10)
+        # B-07: openapi.json requires auth by default.
+        response = authenticated_session.get(f"{base_url}/api/v1/openapi.json", timeout=10)
     except requests.RequestException as exc:
         pytest.skip(f"Backend is not running at {base_url}: {exc}")
     if response.status_code != 200:

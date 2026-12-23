@@ -193,7 +193,7 @@ class ConfigManager:
     def get_security_config(self) -> Dict[str, Any]:
         """获取安全配置"""
         return {
-            "secret_key": self.get_config("SECRET_KEY"),
+            "secret_key": self.get_config("JWT_SECRET_KEY"),
             "allowed_hosts": self.get_config(
                 "ALLOWED_HOSTS", ["localhost", "127.0.0.1"]
             ),

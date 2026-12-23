@@ -2,6 +2,7 @@
 // API鏈嶅姟灞?- 瀹屾暣瀹炵幇
 
 import { apiClient } from '@/lib/api-client'
+import { refreshAccessToken, setAccessToken } from '@/lib/auth-token-store'
 import type {
   User,
   Project,
@@ -56,10 +57,12 @@ export const authApiService = {
       updatedAt: new Date().toISOString()
     }
 
+    // F-01: access token to memory; refresh stays in HttpOnly cookie.
+    if (response.access_token) setAccessToken(response.access_token)
     return {
       user,
       token: response.access_token,
-      refreshToken: response.refresh_token
+      refreshToken: ''
     }
   },
 
@@ -96,19 +99,13 @@ export const authApiService = {
   /**
    * 鍒锋柊token
    */
-  async refreshToken(refreshToken: string): Promise<{
+  async refreshToken(_refreshToken?: string): Promise<{
     token: string
     refreshToken: string
   }> {
-    const response = await apiClient.post<{
-      access_token: string
-      refresh_token: string
-    }>('/api/auth/refresh', { refresh_token: refreshToken })
-
-    return {
-      token: response.access_token,
-      refreshToken: response.refresh_token
-    }
+    // F-01: cookie-based refresh; the argument is legacy and ignored.
+    const token = await refreshAccessToken()
+    return { token: token || '', refreshToken: '' }
   },
 
   /**

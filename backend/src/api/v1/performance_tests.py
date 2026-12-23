@@ -11,7 +11,6 @@
 import json
 import logging
 import time
-import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path as FilePath
@@ -39,8 +38,12 @@ from ...core.exceptions import (
 )
 from ...models.user import User
 from ...schemas.base import BaseResponse, PaginatedResponse
-from ...services.auth_dependencies import get_current_user
+from ...services.auth_dependencies import (
+    get_current_user,
+    user_has_any_permission_sync,
+)
 from ...services.test_tools_integration_service import TestToolsIntegrationService
+from ...utils.url_guard import open_public_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/performance-tests", tags=["性能测试管理"])
@@ -70,13 +73,54 @@ def _next_id(items: List[Dict[str, Any]]) -> int:
     return max([int(item.get("id", 0)) for item in items] or [0]) + 1
 
 
+# --- B-05 ownership scoping -------------------------------------------------
+# Tests carry created_by; a plain logged-in user only sees/acts on their
+# own records (incl. target_url). Superusers and holders of the matching
+# test:* permission keep team-wide access.
+
+
+def _owns_test(item, current_user) -> bool:
+    try:
+        return int((item or {}).get("created_by") or 0) == int(current_user.id)
+    except (TypeError, ValueError):
+        return False
+
+
+def _require_test_access(db, current_user, item, *codes: str) -> None:
+    if _owns_test(item, current_user):
+        return
+    if user_has_any_permission_sync(db, current_user, *codes):
+        return
+    raise HTTPException(status_code=403, detail=f"需要权限: {codes[0]}")
+
+
+def _require_execution_access(db, current_user, store, execution, *codes: str) -> None:
+    test = next(
+        (
+            item
+            for item in store["tests"]
+            if int(item.get("id") or 0) == int(execution.get("test_id") or 0)
+        ),
+        None,
+    )
+    _require_test_access(db, current_user, test, *codes)
+
+
+def _scope_tests_to_owner(db, current_user, tests):
+    if user_has_any_permission_sync(db, current_user, "test:view"):
+        return tests
+    return [item for item in tests if _owns_test(item, current_user)]
+
+
 def _probe_url(url: str) -> Dict[str, Any]:
     started = time.perf_counter()
     try:
-        request = urllib.request.Request(
-            url, headers={"User-Agent": "AI-Test-Management-Performance-Probe/1.0"}
-        )
-        with urllib.request.urlopen(request, timeout=5) as response:
+        # B-03: SSRF 校验 + IP 固定 + 重定向逐跳复检，内网目标直接拒绝
+        with open_public_url(
+            url,
+            timeout=5,
+            headers={"User-Agent": "AI-Test-Management-Performance-Probe/1.0"},
+        ) as response:
             response.read(1024)
             status_code = response.status
         elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
@@ -302,6 +346,7 @@ async def get_performance_test(
         )
         if not performance_test:
             raise HTTPException(status_code=404, detail="性能测试不存在")
+        _require_test_access(db, current_user, performance_test, "test:view")
         response_data = PerformanceTestResponse(**performance_test)
 
         return BaseResponse(
@@ -334,6 +379,7 @@ async def update_performance_test(
         )
         if not performance_test:
             raise HTTPException(status_code=404, detail="性能测试不存在")
+        _require_test_access(db, current_user, performance_test, "test:edit")
         update_data = {k: v for k, v in request.dict().items() if v is not None}
         performance_test.update(update_data)
         performance_test["updated_at"] = datetime.utcnow().isoformat()
@@ -371,6 +417,7 @@ async def execute_performance_test(
         )
         if not performance_test:
             raise HTTPException(status_code=404, detail="性能测试不存在")
+        _require_test_access(db, current_user, performance_test, "test:execute")
         start_time = datetime.utcnow()
         probe = _probe_url(performance_test["target_url"])
         end_time = datetime.utcnow()
@@ -453,6 +500,7 @@ async def get_performance_test_execution_status(
         )
         if not execution:
             raise HTTPException(status_code=404, detail="性能测试执行不存在")
+        _require_execution_access(db, current_user, store, execution, "test:view")
         response_data = PerformanceTestExecutionResponse(**execution)
 
         return BaseResponse(
@@ -492,6 +540,7 @@ async def get_performance_test_results(
         )
         if not execution:
             raise HTTPException(status_code=404, detail="性能测试执行不存在")
+        _require_execution_access(db, current_user, store, execution, "test:view")
         test = next(
             (
                 item
@@ -583,6 +632,7 @@ async def stop_performance_test_execution(
         )
         if not execution:
             raise HTTPException(status_code=404, detail="性能测试执行不存在")
+        _require_execution_access(db, current_user, store, execution, "test:execute")
         execution["status"] = "STOPPED"
         execution["end_time"] = datetime.utcnow().isoformat()
         _save_store(store)
@@ -616,6 +666,7 @@ async def list_performance_tests(
     """
     try:
         tests = list(_load_store()["tests"])
+        tests = _scope_tests_to_owner(db, current_user, tests)
         if project_id:
             tests = [
                 item for item in tests if int(item.get("project_id") or 0) == project_id
@@ -679,6 +730,9 @@ async def delete_performance_test(
     """
     try:
         store = _load_store()
+        _target = next((i for i in store["tests"] if int(i["id"]) == test_id), None)
+        if _target is not None:
+            _require_test_access(db, current_user, _target, "test:delete")
         before = len(store["tests"])
         store["tests"] = [item for item in store["tests"] if int(item["id"]) != test_id]
         store["executions"] = [
@@ -755,6 +809,7 @@ async def generate_performance_test_report(
         )
         if not execution:
             raise HTTPException(status_code=404, detail="性能测试执行不存在")
+        _require_execution_access(db, current_user, store, execution, "test:view")
         test = next(
             (
                 item

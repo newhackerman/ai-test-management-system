@@ -8,6 +8,7 @@
 - 优先级历史管理
 """
 
+import json
 from abc import abstractmethod
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -332,8 +333,14 @@ class RequirementPriorityConflictRepository(
         """根据需求ID列表获取相关冲突"""
         # 使用JSON查询来检查requirement_ids字段中是否包含指定的需求ID
         conditions = []
-        for req_id in requirement_ids:
-            conditions.append(text(f"JSON_CONTAINS(requirement_ids, '{req_id}')"))
+        for idx, req_id in enumerate(requirement_ids):
+            # B-04 同类点：参数绑定（int 强制转换保持 JSON 数字语义）
+            param = f"req_id_{idx}"
+            conditions.append(
+                text(f"JSON_CONTAINS(requirement_ids, :{param})").bindparams(
+                    **{param: json.dumps(int(req_id))}
+                )
+            )
 
         stmt = (
             select(RequirementPriorityConflict)

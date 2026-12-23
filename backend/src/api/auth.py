@@ -5,7 +5,17 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,11 +29,21 @@ from ..schemas.auth import LoginRequest, LoginResponse, RegisterRequest
 from ..schemas.user import UserCreate, UserResponse
 from ..services.auth import AuthService
 from ..services.user import UserService
+from ..utils.auth_cookies import (
+    clear_refresh_cookie,
+    get_refresh_cookie,
+    has_csrf_header,
+    set_refresh_cookie,
+)
 from ..utils.auth_rate_limit import (
     check_forgot_password_rate_limit,
+    check_login_rate_limit,
+    check_register_rate_limit,
     check_reset_password_rate_limit,
     increment_reset_password_failure,
+    record_login_failure,
 )
+from ..utils.avatar_image import AvatarImageError, validate_and_reencode_avatar
 from ..utils.error_responses import (
     bad_request_error,
     internal_server_error,
@@ -179,9 +199,12 @@ async def get_current_user(
 async def login(
     request: LoginRequest,
     http_request: Request,
+    response: Response,
     auth_service: AuthService = Depends(get_auth_service),
 ):
     """用户登录"""
+    # B-10：IP+账号双维度失败限流预检（超限 429，成功不计数）
+    await check_login_rate_limit(http_request, request.username)
     client_ip = IPUtils.get_client_ip(http_request)
     user_agent = http_request.headers.get("user-agent", "")
 
@@ -196,6 +219,8 @@ async def login(
         )
 
         if not result["success"]:
+            if result.get("error_code") != "MFA_REQUIRED":
+                await record_login_failure(http_request, request.username)
             # 账户被锁定返回 423（RFC 4918），与 401 凭据错误区分开；
             # 其余失败（用户不存在/密码错误/其他非 ACTIVE 状态）仍返回 401。
             if result.get("error_code") == "ACCOUNT_LOCKED":
@@ -206,9 +231,16 @@ async def login(
                 raise mfa_required_error(result["message"], "登录验证失败")
             raise unauthorized_error(result["message"], "登录验证失败")
 
+        # F-01: refresh token goes into an HttpOnly cookie scoped to
+        # /api/v1/auth.  Browser clients identify themselves with the
+        # CSRF custom header and never see the refresh token in JS;
+        # script/API clients (no header) keep receiving it in the
+        # body for Bearer-style refresh, as before.
+        set_refresh_cookie(response, result["refresh_token"], http_request)
+        browser_client = has_csrf_header(http_request)
         return LoginResponse(
             access_token=result["access_token"],
-            refresh_token=result["refresh_token"],
+            refresh_token=None if browser_client else result["refresh_token"],
             token_type="bearer",
             expires_in=3600,  # 1小时
             user=result["user"],
@@ -223,10 +255,36 @@ async def login(
 
 @router.post("/refresh")
 async def refresh_token(
-    request: dict, auth_service: AuthService = Depends(get_auth_service)
+    http_request: Request,
+    response: Response,
+    auth_service: AuthService = Depends(get_auth_service),
 ):
-    """刷新令牌"""
-    refresh_token = request.get("refresh_token")
+    """刷新令牌。
+
+    两条链路：脚本/API 客户端在 body 传 refresh_token（原有行为）；
+    浏览器不传 body，凭 HttpOnly cookie 刷新，此时必须带 CSRF
+    自定义头 X-Requested-With: XMLHttpRequest（跨站简单请求无法
+    设置自定义头，配合 SameSite 防伪造刷新）。刷新成功后重发
+    cookie 续期其 Max-Age；刷新失败清 cookie，避免浏览器反复
+    用失效 cookie 静默续期。
+    """
+    try:
+        body = await http_request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    refresh_token = body.get("refresh_token")
+    from_cookie = False
+    if not refresh_token:
+        refresh_token = get_refresh_cookie(http_request)
+        from_cookie = bool(refresh_token)
+        if from_cookie and not has_csrf_header(http_request):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="缺少 CSRF 校验头",
+            )
     if not refresh_token:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="缺少刷新令牌"
@@ -236,10 +294,23 @@ async def refresh_token(
         result = await auth_service.refresh_token(refresh_token)
 
         if not result["success"]:
+            if from_cookie:
+                # Return (not raise) so the cookie-clearing header is
+                # actually sent; HTTPException responses drop headers
+                # set on the injected Response.
+                failure = JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": result["message"]},
+                )
+                clear_refresh_cookie(failure, http_request)
+                return failure
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail=result["message"]
             )
 
+        if from_cookie:
+            # 续期 cookie 的 Max-Age（令牌本身不轮换，与原刷新语义一致）
+            set_refresh_cookie(response, refresh_token, http_request)
         return {
             "access_token": result["access_token"],
             "token_type": "bearer",
@@ -257,37 +328,67 @@ async def refresh_token(
 
 @router.post("/logout")
 async def logout(
-    current_user: User = Depends(get_current_user),
+    http_request: Request,
+    response: Response,
     auth_service: AuthService = Depends(get_auth_service),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     all_devices: bool = False,
 ):
     """用户登出。
 
-    默认只撤销本次登录的会话（从当前令牌取 sid）；all_devices=true 时
-    撤销该账号全部会话。原先调用 logout 时未传会话标识，实际什么会话
-    都没撤销，登出只是表面成功。
+    默认只撤销本次登录的会话（从令牌取 sid）；all_devices=true 时
+    撤销该账号全部会话。两种凭据都可登出：Bearer access token
+    （脚本/API 与正常浏览器链路），或 HttpOnly refresh cookie +
+    CSRF 自定义头（access 已过期时浏览器仍能真正撤销会话并清
+    cookie，否则失效 access 会让登出 401、cookie 残留并在下次
+    打开页面时静默续期“复活”登录）。只撤销凭据自身指向的会话，
+    无凭据 401，cookie 无 CSRF 头 403 且不撤销不清 cookie。
+    无论撤销结果如何，成功路径都清 refresh cookie。
     """
-    if not current_user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录用户"
+    user_id = None
+    session_id = None
+
+    if credentials:
+        payload = jwt_service.verify_token(credentials.credentials)
+        if payload and payload.get("type") == "access" and payload.get("sub"):
+            user_id = int(payload["sub"])
+            session_id = payload.get("sid")
+
+    if user_id is None:
+        cookie_token = get_refresh_cookie(http_request)
+        if cookie_token:
+            if not has_csrf_header(http_request):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="缺少 CSRF 校验头",
+                )
+            payload = jwt_service.verify_token(cookie_token)
+            if payload and payload.get("type") == "refresh" and payload.get("sub"):
+                user_id = int(payload["sub"])
+                session_id = payload.get("sid")
+
+    if user_id is None:
+        # 无有效凭据：仍清掉浏览器可能残留的失效 cookie 后再 401。
+        # 直接返回 JSONResponse，抛 HTTPException 会丢弃清 cookie 头。
+        failure = JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "未登录用户"},
         )
+        clear_refresh_cookie(failure, http_request)
+        return failure
 
     try:
-        session_id = None
-        if credentials:
-            payload = jwt_service.verify_token(credentials.credentials)
-            session_id = payload.get("sid") if payload else None
         await auth_service.logout(
-            current_user.id, session_id=session_id, all_devices=all_devices
+            user_id, session_id=session_id, all_devices=all_devices
         )
-        return {"message": "登出成功"}
-
     except Exception as e:
         logger.error(f"登出失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="登出失败"
         )
+
+    clear_refresh_cookie(response, http_request)
+    return {"message": "登出成功"}
 
 
 async def _get_user_roles_permissions(db: AsyncSession, user_id: int):
@@ -423,6 +524,7 @@ async def update_user_profile(
     request: dict,
     current_user: User = Depends(get_current_user),
     user_service: UserService = Depends(get_user_service),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """Update current user's profile and preferences."""
     if not current_user:
@@ -461,7 +563,7 @@ async def update_user_profile(
 
     try:
         updated_user = await user_service.update_user(current_user.id, update_data)
-        return await get_user_profile(updated_user)
+        return await get_user_profile(updated_user, db)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
@@ -475,22 +577,27 @@ async def upload_profile_avatar(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     user_service: UserService = Depends(get_user_service),
+    db: AsyncSession = Depends(get_async_session),
 ):
-    """Upload the current user's avatar and persist the resulting URL."""
+    """Upload the current user's avatar and persist the resulting URL.
+
+    B-09：不只信 Content-Type——魔数嗅探 + PIL 完整解码 + 统一重编码
+    为 PNG 后才落盘；内容不合法返回 400 且不改用户头像（不留坏 URL）。
+    文件名仍由服务端生成，路径穿越不成立。
+    """
     if not current_user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录用户"
         )
 
     content_type = (file.content_type or "").lower()
-    extension = ALLOWED_AVATAR_TYPES.get(content_type)
-    if not extension:
+    if content_type not in ALLOWED_AVATAR_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="只能上传 JPG、PNG、WEBP 或 GIF 图片",
         )
 
-    content = await file.read()
+    content = await file.read(MAX_AVATAR_SIZE + 1)
     if not content:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="头像文件不能为空"
@@ -500,37 +607,55 @@ async def upload_profile_avatar(
             status_code=status.HTTP_400_BAD_REQUEST, detail="头像文件不能超过 5MB"
         )
 
+    try:
+        png_bytes = validate_and_reencode_avatar(content, content_type)
+    except AvatarImageError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="头像文件内容不是有效的图片",
+        )
+
     AVATAR_DIR.mkdir(parents=True, exist_ok=True)
-    filename = f"user_{current_user.id}_{uuid.uuid4().hex}{extension}"
+    filename = f"user_{current_user.id}_{uuid.uuid4().hex}.png"
     file_path = AVATAR_DIR / filename
+    old_avatar = current_user.avatar or ""
+    avatar_url = f"{str(http_request.base_url).rstrip('/')}/static/avatars/{filename}"
 
     try:
-        file_path.write_bytes(content)
-
-        old_avatar = current_user.avatar or ""
-        if "/static/avatars/" in old_avatar:
-            old_filename = old_avatar.rsplit("/static/avatars/", 1)[-1]
-            old_path = AVATAR_DIR / os.path.basename(old_filename)
-            if old_path.exists() and old_path != file_path:
-                old_path.unlink()
-
-        avatar_url = (
-            f"{str(http_request.base_url).rstrip('/')}/static/avatars/{filename}"
-        )
+        file_path.write_bytes(png_bytes)
         updated_user = await user_service.update_user(
             current_user.id, {"avatar": avatar_url}
         )
-        response = await get_user_profile(updated_user)
-        response["success"] = True
-        response["avatar_url"] = avatar_url
-        return response
+        # 此前 get_user_profile(updated_user) 漏传 db，Depends 对象被当
+        # session 用必抛错：文件被删但头像 URL 已落库，留坏 URL 且 500
+        # 泄露内部错误。显式传 db 修复该注入 bug。
+        response = await get_user_profile(updated_user, db)
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"头像上传失败: {e}")
         if file_path.exists():
             file_path.unlink()
-        raise internal_server_error("头像上传失败", str(e))
+        # 回滚头像 URL，避免指向已删除文件
+        try:
+            await user_service.update_user(
+                current_user.id, {"avatar": old_avatar or None}
+            )
+        except Exception:
+            logger.exception("头像 URL 回滚失败 user_id=%s", current_user.id)
+        raise internal_server_error("头像上传失败")
+
+    # 成功后才删旧头像文件
+    if "/static/avatars/" in old_avatar:
+        old_path = AVATAR_DIR / os.path.basename(
+            old_avatar.rsplit("/static/avatars/", 1)[-1]
+        )
+        if old_path.exists() and old_path != file_path:
+            old_path.unlink()
+
+    response["success"] = True
+    response["avatar_url"] = avatar_url
+    return response
 
 
 @router.post("/register")
@@ -540,6 +665,8 @@ async def register(
     auth_service: AuthService = Depends(get_auth_service),
 ):
     """用户注册"""
+    # B-10：IP+邮箱双维度注册限流（超限 429）
+    await check_register_rate_limit(http_request, request.email)
     client_ip = IPUtils.get_client_ip(http_request)
 
     try:

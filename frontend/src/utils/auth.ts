@@ -1,54 +1,33 @@
-// Token 存储键名
-const TOKEN_KEY = 'ai_test_access_token';
-const REFRESH_TOKEN_KEY = 'ai_test_refresh_token';
+import {
+  clearAccessToken,
+  getAccessToken,
+  setAccessToken,
+} from '@/lib/auth-token-store'
 
 /**
- * 获取访问令牌
+ * F-01: access token lives in memory only; the refresh token is an
+ * HttpOnly cookie that JS cannot read or write.  The refresh
+ * accessors below are kept for call-site compatibility and are
+ * intentionally inert.
  */
-export const getToken = (): string | null => {
-  return localStorage.getItem(TOKEN_KEY);
-};
+export const getToken = (): string | null => getAccessToken()
 
-/**
- * 设置访问令牌
- */
 export const setToken = (token: string): void => {
-  localStorage.setItem(TOKEN_KEY, token);
-};
+  setAccessToken(token)
+}
 
-/**
- * 移除访问令牌
- */
 export const removeToken = (): void => {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
-};
+  clearAccessToken()
+}
 
-/**
- * 获取刷新令牌
- */
-export const getRefreshToken = (): string | null => {
-  return localStorage.getItem(REFRESH_TOKEN_KEY);
-};
+export const getRefreshToken = (): string | null => null
 
-/**
- * 设置刷新令牌
- */
-export const setRefreshToken = (token: string): void => {
-  localStorage.setItem(REFRESH_TOKEN_KEY, token);
-};
+export const setRefreshToken = (_token: string): void => {
+  // No-op: refresh token is HttpOnly-cookie only (F-01).
+}
 
-/**
- * 检查令牌是否存在
- */
-export const hasToken = (): boolean => {
-  return !!getToken();
-};
+export const hasToken = (): boolean => !!getToken()
 
-/**
- * 清除所有认证相关数据
- */
 export const clearAuth = (): void => {
-  removeToken();
-  // 可以在这里清除其他认证相关的本地存储数据
-};
+  removeToken()
+}

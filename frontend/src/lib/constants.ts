@@ -385,11 +385,10 @@ export const Z_INDEX = {
 
 // 环境变量
 export const ENV = {
+  // F-02: empty fallback = same-origin relative paths, never baked localhost.
   API_URL:
-    import.meta.env.VITE_API_BASE_URL ||
-    import.meta.env.VITE_API_URL ||
-    'http://localhost:8000',
-  WS_URL: import.meta.env.VITE_WS_URL || 'ws://localhost:8000/api/ws',
+    import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || '',
+  WS_URL: import.meta.env.VITE_WS_URL || '',
   APP_TITLE: import.meta.env.VITE_APP_TITLE || 'AI自动化测试管理系统',
   NODE_ENV: import.meta.env.NODE_ENV || 'development',
   DEV: import.meta.env.DEV,

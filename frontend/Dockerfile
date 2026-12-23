@@ -35,7 +35,14 @@ COPY . .
 # Build application
 # vite.config.ts outputs to ../static/dist for local deployment; in Docker
 # the builder WORKDIR is /app, so explicitly build into /app/dist instead.
-RUN npm run build -- --outDir /app/dist --emptyOutDir
+# F-02: empty VITE_API_BASE_URL = same-origin bundle (nginx proxies
+# /api to the backend service). Cross-origin deployments MUST pass
+# --build-arg VITE_API_BASE_URL=https://api.example.com; warn loudly
+# instead of silently baking a localhost fallback (now removed).
+RUN if [ -z "$VITE_API_BASE_URL" ]; then \
+      echo "WARNING [F-02]: VITE_API_BASE_URL empty; same-origin mode, /api must be reverse-proxied (see nginx.default.conf)"; \
+    fi && \
+    npm run build -- --outDir /app/dist --emptyOutDir
 
 # Stage 2: Production image with Nginx
 FROM nginx:1.25-alpine as production

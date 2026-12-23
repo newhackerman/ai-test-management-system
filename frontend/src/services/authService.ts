@@ -1,4 +1,5 @@
 import api from './api';
+import { refreshAccessToken, setAccessToken } from '@/lib/auth-token-store';
 import type {
   LoginRequest,
   LoginResponse,
@@ -77,15 +78,21 @@ interface VerifyEmailResponse {
 
 class AuthService {
   async login(data: LoginRequest): Promise<LoginResponse> {
-    return api.post('/auth/login', data);
+    const response: any = await api.post('/auth/login', data);
+    // F-01: access token to memory; refresh stays in HttpOnly cookie.
+    const token = response?.access_token || response?.data?.access_token;
+    if (token) setAccessToken(token);
+    return response;
   }
 
   async register(data: RegisterRequest): Promise<RegisterResponse> {
     return api.post('/auth/register', data);
   }
 
-  async refreshToken(refreshToken: string): Promise<LoginResponse> {
-    return api.post('/auth/refresh', { refresh_token: refreshToken });
+  async refreshToken(_refreshToken?: string): Promise<LoginResponse> {
+    // F-01: cookie-based refresh; the argument is legacy and ignored.
+    const token = await refreshAccessToken();
+    return { access_token: token } as unknown as LoginResponse;
   }
 
   async forgotPassword(data: ForgotPasswordRequest): Promise<{ message: string }> {

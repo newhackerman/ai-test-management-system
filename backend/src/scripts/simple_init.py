@@ -18,6 +18,10 @@ from ..models.base import Base
 from ..models.permission import Permission, RolePermission
 from ..models.role import Role
 from ..models.user import User, UserRole
+from ..utils.initial_credentials import (
+    announce_initial_admin_password,
+    resolve_initial_admin_password,
+)
 from ..utils.password import password_service
 
 
@@ -197,7 +201,8 @@ def create_admin_user():
             return
 
         # 生成密码哈希
-        salt, password_hash = password_service.hash_password("admin123")
+        initial_password, generated = resolve_initial_admin_password()
+        salt, password_hash = password_service.hash_password(initial_password)
 
         # 创建管理员用户
         admin_user = User(
@@ -221,8 +226,8 @@ def create_admin_user():
         db.commit()
         print("管理员用户创建成功")
         print("用户名: admin")
-        print("密码: admin123")
 
+        announce_initial_admin_password(initial_password, generated)
     except Exception as e:
         print(f"创建管理员用户失败: {e}")
         db.rollback()
@@ -251,7 +256,6 @@ def main():
         print("\n初始化完成！")
         print("默认管理员账户:")
         print("用户名: admin")
-        print("密码: admin123")
 
     except Exception as e:
         print(f"初始化失败: {e}")

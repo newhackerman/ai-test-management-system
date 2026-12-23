@@ -1,5 +1,13 @@
 import axios, { AxiosError, AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios'
 
+import {
+  CSRF_HEADERS,
+  clearAccessToken,
+  clearLegacyPersistedTokens,
+  getAccessToken,
+  refreshAccessToken,
+} from './auth-token-store'
+
 interface DataApiClient extends Omit<AxiosInstance, 'get' | 'post' | 'put' | 'patch' | 'delete'> {
   get<T = any>(url: string, config?: AxiosRequestConfig): Promise<T>
   post<T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T>
@@ -11,7 +19,7 @@ interface DataApiClient extends Omit<AxiosInstance, 'get' | 'post' | 'put' | 'pa
 }
 
 const API_CONFIG = {
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000',
+  baseURL: import.meta.env.VITE_API_BASE_URL || '',
   timeout: 30000,
   retries: 2,
   retryDelay: 1000,
@@ -23,26 +31,13 @@ const normalizeEndpoint = (url?: string) => {
   return endpoint.startsWith('/api/') ? endpoint : `/api/v1${endpoint}`
 }
 
-const getAuthToken = () => {
-  const directToken = localStorage.getItem('auth-access-token') || localStorage.getItem('auth_token') || localStorage.getItem('token')
-  if (directToken) return directToken
-
-  try {
-    return JSON.parse(localStorage.getItem('auth-storage') || '{}')?.state?.token || null
-  } catch {
-    return null
-  }
-}
+// F-01: access token from memory only; refresh via HttpOnly cookie.
+const getAuthToken = () => getAccessToken()
 
 const clearAuthAndRedirect = () => {
+  clearAccessToken()
+  clearLegacyPersistedTokens()
   localStorage.removeItem('auth-storage')
-  localStorage.removeItem('auth_token')
-  localStorage.removeItem('token')
-  localStorage.removeItem('persist:auth')
-  localStorage.removeItem('persist:root')
-  localStorage.removeItem('auth-access-token')
-  localStorage.removeItem('auth-refresh-token')
-  localStorage.removeItem('auth-token-expiry')
   localStorage.removeItem('auth-user')
   sessionStorage.clear()
 
@@ -55,8 +50,12 @@ const createApiClient = (): DataApiClient => {
   const client = axios.create({
     baseURL: API_CONFIG.baseURL,
     timeout: API_CONFIG.timeout,
+    // F-01: send/receive the HttpOnly refresh cookie; CSRF custom
+    // header on every request (backend requires it for cookie auth).
+    withCredentials: true,
     headers: {
       'Content-Type': 'application/json',
+      ...CSRF_HEADERS,
     },
   })
 
@@ -76,6 +75,19 @@ const createApiClient = (): DataApiClient => {
     (response: AxiosResponse) => response.data,
     async (error: AxiosError) => {
       if (error.response?.status === 401) {
+        // F-01: one silent cookie-refresh retry before giving up
+        // (never for the auth endpoints themselves).
+        const config = error.config as any
+        const url = String(config?.url || '')
+        if (config && !config.__authRetried && !url.includes('/auth/')) {
+          config.__authRetried = true
+          const renewed = await refreshAccessToken()
+          if (renewed) {
+            config.headers = config.headers || {}
+            config.headers.Authorization = `Bearer ${renewed}`
+            return client(config)
+          }
+        }
         clearAuthAndRedirect()
         return Promise.reject(new Error('登录已过期，请重新登录。'))
       }

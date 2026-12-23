@@ -34,7 +34,7 @@ echo "== import check: backend app boots to import"
 cd "$REPO_ROOT/backend"
 DATABASE_URL='mysql+asyncmy://test_user:test_password@localhost:3306/test_db' \
 REDIS_URL='redis://localhost:6379/15' \
-SECRET_KEY='test-secret-key-for-ci' \
+JWT_SECRET_KEY='verify-clean-install-only-not-a-real-secret-0123456789' \
 "$VENV/bin/python" -c "from src.main import app; print('app imports OK:', type(app).__name__)"
 
 echo "== clean install verification PASSED"

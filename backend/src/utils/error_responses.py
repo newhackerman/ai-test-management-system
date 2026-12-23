@@ -120,3 +120,85 @@ def conflict_error(message: str = "资源冲突", detail: Optional[str] = None) 
     return APIError(
         status_code=409, message=message, detail=detail, error_code="CONFLICT"
     )
+
+
+# ── 错误信息脱敏（B-11）──────────────────────────────────────────
+# 全仓 detail=str(e) 约 610 处逐处改不现实且易误伤前端依赖的 4xx
+# 业务文案；改为在全局异常处理器统一收敛：
+# - 5xx：detail 一律脱敏（内部异常文本只进服务端日志），APIError 的
+#   通用 message/error_code 保留，前端 >=500 本就只显示通用文案；
+# - 422：校验错误不回显敏感字段 input（注册 password 明文曾被回显），
+#   非敏感字段保留 input 便于前端定位，结构（loc/msg/type）不变；
+# - 4xx 业务错误：原样透传，不破坏前端文案依赖。
+# 残留：4xx 的 detail=str(e) 仍可能带内部信息，后续逐模块审计时
+# 应改为固定业务文案 + 日志留痕（见批次5汇报残留计数）。
+
+SENSITIVE_FIELDS = {
+    "password",
+    "new_password",
+    "old_password",
+    "current_password",
+    "confirm_password",
+    "token",
+    "access_token",
+    "refresh_token",
+    "secret",
+    "api_key",
+    "apikey",
+    "authorization",
+    "mfa_code",
+    "otp",
+    "captcha",
+}
+
+
+def _redact_sensitive(value):
+    if isinstance(value, dict):
+        return {
+            k: ("***" if str(k).lower() in SENSITIVE_FIELDS else _redact_sensitive(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_sensitive(v) for v in value]
+    return value
+
+
+def sanitize_validation_errors(errors):
+    """422 errors 脱敏：敏感字段不回显 input，嵌套 dict 递归打码。"""
+    cleaned = []
+    for err in errors or []:
+        if not isinstance(err, dict):
+            cleaned.append(err)
+            continue
+        item = dict(err)
+        loc = [str(part).lower() for part in item.get("loc", ())]
+        if any(part in SENSITIVE_FIELDS for part in loc):
+            item.pop("input", None)
+        elif "input" in item:
+            item["input"] = _redact_sensitive(item["input"])
+        # ctx 可能含异常对象/原始值，统一剔除（前端只用 loc/msg/type）
+        item.pop("ctx", None)
+        cleaned.append(item)
+    return cleaned
+
+
+def sanitize_server_error_detail(detail, status_code: int):
+    """5xx detail 脱敏；保留 APIError 的通用 message/code/error_code。
+
+    503 且明确是配置缺失（如未配置 API Key）时回固定业务文案，
+    不透传原始异常字符串。
+    """
+    if (
+        status_code == 503
+        and isinstance(detail, str)
+        and ("未配置" in detail or "API Key" in detail or "API key" in detail)
+    ):
+        return "AI 服务未配置 API Key，请联系管理员"
+    if isinstance(detail, dict):
+        cleaned = {
+            k: detail[k] for k in ("message", "code", "error_code") if k in detail
+        }
+        cleaned.setdefault("message", "服务器内部错误")
+        cleaned.setdefault("code", status_code)
+        return cleaned
+    return "服务器内部错误"

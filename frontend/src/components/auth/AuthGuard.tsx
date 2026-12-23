@@ -11,10 +11,12 @@ export const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const { isAuthenticated, isLoading, token, checkAuth } = useAuthStore()
 
   useEffect(() => {
-    if (token && !isAuthenticated) {
+    // F-01: after reload there is no in-memory token; checkAuth
+    // silently renews via the HttpOnly refresh cookie.
+    if (!isAuthenticated && isLoading) {
       checkAuth()
     }
-  }, [token, isAuthenticated, checkAuth])
+  }, [token, isAuthenticated, isLoading, checkAuth])
 
   if (isLoading) {
     return (

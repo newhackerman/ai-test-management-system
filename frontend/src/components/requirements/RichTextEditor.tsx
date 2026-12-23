@@ -12,6 +12,7 @@ import {
   Edit
 } from 'lucide-react'
 
+import { escapeHtml, sanitizeHtml } from '@/lib/sanitize'
 import { Button } from '@/components/ui/Button'
 import { Textarea } from '@/components/ui/Textarea'
 import { Separator } from '@/components/ui/Separator'
@@ -88,22 +89,27 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
 
   // 渲染Markdown预览
   const renderPreview = (text: string) => {
-    // 简单的Markdown渲染（实际项目中建议使用专业的Markdown解析库）
-    let html = text
+    // B-06: 先转义用户文本再做 Markdown 替换，最后 DOMPurify 净化。
+    // 原实现直接把原文拼进 HTML 注入，存储的 <script>/onerror 等
+    // 会在预览时执行（存储型 XSS）。
+    let html = escapeHtml(text)
       .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
       .replace(/\*(.*?)\*/g, '<em>$1</em>')
-      .replace(/<u>(.*?)<\/u>/g, '<u>$1</u>')
+      .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/g, '<u>$1</u>')
       .replace(/`(.*?)`/g, '<code>$1</code>')
-      .replace(/^> (.+)$/gm, '<blockquote>$1</blockquote>')
+      .replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>')
       .replace(/^- (.+)$/gm, '<li>$1</li>')
       .replace(/^(\d+)\. (.+)$/gm, '<li>$1. $2</li>')
-      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>')
+      .replace(
+        /\[([^\]]+)\]\(([^)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
+      )
       .replace(/\n/g, '<br>')
 
     // 包装列表项
     html = html.replace(/(<li>.*<\/li>)/g, '<ul>$1</ul>')
 
-    return html
+    return sanitizeHtml(html)
   }
 
   return (

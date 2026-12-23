@@ -12,8 +12,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator, validator
 
+from ..utils.html_sanitize import sanitize_rich_text
 from .base import BaseResponse, PaginatedResponse
 
 
@@ -105,6 +106,13 @@ class RequirementCreate(BaseModel):
         default_factory=list, description="附件信息"
     )
 
+    @field_validator("description", "acceptance_criteria", mode="before")
+    @classmethod
+    def sanitize_rich_text_fields(cls, v):
+        # B-06: rich-text fields are previewed as HTML; strip
+        # scriptable markup server-side before storage.
+        return sanitize_rich_text(v)
+
     @validator("planned_end_date")
     def validate_planned_dates(cls, v, values):
         if v and "planned_start_date" in values and values["planned_start_date"]:
@@ -141,6 +149,12 @@ class RequirementUpdate(BaseModel):
     tags: Optional[List[str]] = Field(None, description="标签")
     custom_fields: Optional[Dict[str, Any]] = Field(None, description="自定义字段")
     attachments: Optional[List[Dict[str, Any]]] = Field(None, description="附件信息")
+
+    @field_validator("description", "acceptance_criteria", mode="before")
+    @classmethod
+    def sanitize_rich_text_fields(cls, v):
+        # B-06: see RequirementCreate.sanitize_rich_text_fields.
+        return sanitize_rich_text(v)
 
 
 class RequirementStatusUpdate(BaseModel):

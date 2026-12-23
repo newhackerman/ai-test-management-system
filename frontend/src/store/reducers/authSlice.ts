@@ -2,6 +2,8 @@ import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { persistReducer } from 'redux-persist';
 import storage from 'redux-persist/lib/storage';
 
+import { setAccessToken } from '@/lib/auth-token-store';
+
 // 用户信息类型
 interface UserInfo {
   user_id: number;
@@ -47,10 +49,12 @@ const authSlice = createSlice({
       state.error = null;
     },
     // 登录成功
-    loginSuccess: (state, action: PayloadAction<{ token: string; refreshToken: string; user: UserInfo }>) => {
+    loginSuccess: (state, action: PayloadAction<{ token: string; refreshToken?: string; user: UserInfo }>) => {
       state.isAuthenticated = true;
       state.token = action.payload.token;
-      state.refreshToken = action.payload.refreshToken;
+      // F-01: refresh token is HttpOnly-cookie only, never stored in JS.
+      state.refreshToken = null;
+      setAccessToken(action.payload.token);
       state.userInfo = action.payload.user;
       state.loading = false;
       state.error = null;
@@ -94,9 +98,10 @@ const authSlice = createSlice({
       state.error = null;
     },
     // 刷新令牌成功
-    refreshTokenSuccess: (state, action: PayloadAction<{ token: string; refreshToken: string }>) => {
+    refreshTokenSuccess: (state, action: PayloadAction<{ token: string; refreshToken?: string }>) => {
       state.token = action.payload.token;
-      state.refreshToken = action.payload.refreshToken;
+      state.refreshToken = null;
+      setAccessToken(action.payload.token);
       state.loading = false;
       state.error = null;
     },
@@ -148,11 +153,20 @@ const authReducer = authSlice.reducer;
 export const selectUserInfo = (state: { auth: AuthState }) => state.auth.userInfo;
 export const selectIsAuthenticated = (state: { auth: AuthState }) => state.auth.isAuthenticated;
 
-// 持久化配置
+// 持久化配置（F-01：token 永不持久化，access 仅内存、refresh 仅
+// HttpOnly cookie；migrate 剥离旧版本已持久化的 token）
 const persistConfig = {
   key: 'auth',
   storage,
-  whitelist: ['isAuthenticated', 'userInfo', 'token', 'refreshToken'],
+  version: 1,
+  whitelist: ['userInfo'],
+  migrate: async (state: any) => {
+    if (state && typeof state === 'object') {
+      const { token: _token, refreshToken: _refreshToken, isAuthenticated: _isAuthenticated, ...rest } = state;
+      return rest;
+    }
+    return state;
+  },
 };
 
 // 持久化 reducer

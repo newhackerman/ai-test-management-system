@@ -1,5 +1,15 @@
 // @ts-nocheck
 import { apiClient } from '@/lib/api-client'
+import {
+  clearAccessToken,
+  clearLegacyPersistedTokens,
+  getAccessToken as getMemoryAccessToken,
+  isAccessTokenExpired,
+  isAccessTokenExpiringSoon,
+  refreshAccessToken,
+  requestLogout,
+  setAccessToken,
+} from '@/lib/auth-token-store'
 import { createApiError } from '@/lib/api-error-handler'
 import type { User } from '@/types'
 
@@ -47,21 +57,15 @@ export interface PasswordResetConfirmData {
   confirmPassword: string
 }
 
-const ACCESS_TOKEN_KEY = 'auth-access-token'
-const REFRESH_TOKEN_KEY = 'auth-refresh-token'
-const TOKEN_EXPIRY_KEY = 'auth-token-expiry'
 const USER_KEY = 'auth-user'
 
 const clearPersistedAuth = () => {
-  localStorage.removeItem(ACCESS_TOKEN_KEY)
-  localStorage.removeItem(REFRESH_TOKEN_KEY)
-  localStorage.removeItem(TOKEN_EXPIRY_KEY)
+  // F-01: tokens are memory-only / HttpOnly-cookie; also wipe any
+  // legacy persisted token keys from before the migration.
+  clearAccessToken()
+  clearLegacyPersistedTokens()
   localStorage.removeItem(USER_KEY)
   localStorage.removeItem('auth-storage')
-  localStorage.removeItem('auth_token')
-  localStorage.removeItem('token')
-  localStorage.removeItem('persist:auth')
-  localStorage.removeItem('persist:root')
   sessionStorage.clear()
 }
 
@@ -91,11 +95,10 @@ const normalizeUser = (rawUser: any = {}): User => ({
 })
 
 class TokenManager {
-  setTokens(accessToken: string, refreshToken = '', expiresIn = 3600) {
-    const expiryTime = Date.now() + expiresIn * 1000
-    localStorage.setItem(ACCESS_TOKEN_KEY, accessToken)
-    if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken)
-    localStorage.setItem(TOKEN_EXPIRY_KEY, String(expiryTime))
+  setTokens(accessToken: string, _refreshToken = '', expiresIn = 3600) {
+    // F-01: access token in memory only; refresh token is never
+    // stored by JS (HttpOnly cookie set by the backend).
+    setAccessToken(accessToken, expiresIn)
 
     try {
       apiClient.defaults.headers.common.Authorization = `Bearer ${accessToken}`
@@ -105,39 +108,20 @@ class TokenManager {
   }
 
   getAccessToken() {
-    const directToken = localStorage.getItem(ACCESS_TOKEN_KEY)
-    if (directToken) return directToken
-
-    try {
-      const persisted = JSON.parse(localStorage.getItem('auth-storage') || '{}')
-      return persisted?.state?.token || null
-    } catch {
-      return null
-    }
+    return getMemoryAccessToken()
   }
 
   getRefreshToken() {
-    const directToken = localStorage.getItem(REFRESH_TOKEN_KEY)
-    if (directToken) return directToken
-
-    try {
-      const persisted = JSON.parse(localStorage.getItem('auth-storage') || '{}')
-      return persisted?.state?.refreshToken || null
-    } catch {
-      return null
-    }
+    // F-01: refresh token is HttpOnly-cookie only, unreadable by JS.
+    return null
   }
 
   isTokenExpired() {
-    const expiryTime = Number(localStorage.getItem(TOKEN_EXPIRY_KEY) || 0)
-    if (!expiryTime) return false
-    return Date.now() >= expiryTime
+    return isAccessTokenExpired()
   }
 
   isTokenExpiringSoon() {
-    const expiryTime = Number(localStorage.getItem(TOKEN_EXPIRY_KEY) || 0)
-    if (!expiryTime) return false
-    return Date.now() + 5 * 60 * 1000 >= expiryTime
+    return isAccessTokenExpiringSoon()
   }
 
   clearTokens() {
@@ -179,7 +163,6 @@ export class AuthService {
     try {
       const response = unwrap(await apiClient.post('/auth/login', credentials))
       const accessToken = response.access_token || response.accessToken || response.token
-      const refreshToken = response.refresh_token || response.refreshToken || ''
       const expiresIn = Number(response.expires_in || response.expiresIn || 3600)
 
       if (!accessToken) {
@@ -190,12 +173,12 @@ export class AuthService {
       const authResponse: AuthResponse = {
         user,
         accessToken,
-        refreshToken,
+        refreshToken: '', // F-01: HttpOnly cookie only, never in JS
         tokenType: response.token_type || response.tokenType || 'Bearer',
         expiresIn,
       }
 
-      this.tokenManager.setTokens(accessToken, refreshToken, expiresIn)
+      this.tokenManager.setTokens(accessToken, '', expiresIn)
       this.tokenManager.setUser(user)
       this.startTokenRefreshTimer()
       window.dispatchEvent(new CustomEvent('auth:login', { detail: user }))
@@ -217,8 +200,10 @@ export class AuthService {
 
   async logout(skipApiCall = false): Promise<void> {
     try {
-      if (!skipApiCall && this.getAccessToken()) {
-        await apiClient.post('/auth/logout')
+      if (!skipApiCall) {
+        // Bearer + refresh cookie + CSRF header; backend revokes
+        // the session and clears the cookie (F-01).
+        await requestLogout()
       }
     } catch {
       // Local logout must still happen even when the API is unavailable.
@@ -236,17 +221,11 @@ export class AuthService {
   async refreshToken(): Promise<TokenRefreshResponse> {
     if (this.refreshPromise) return this.refreshPromise
 
-    const refreshToken = this.tokenManager.getRefreshToken()
-    if (!refreshToken) {
-      this.logoutLocally()
-      throw createApiError('没有刷新令牌', 'NO_REFRESH_TOKEN', 401)
-    }
-
-    this.refreshPromise = this.performTokenRefresh(refreshToken)
+    this.refreshPromise = this.performTokenRefresh()
 
     try {
       const response = await this.refreshPromise
-      this.tokenManager.setTokens(response.accessToken, response.refreshToken, response.expiresIn)
+      this.tokenManager.setTokens(response.accessToken, '', response.expiresIn)
       return response
     } catch (error) {
       this.logoutLocally()
@@ -256,13 +235,13 @@ export class AuthService {
     }
   }
 
-  private async performTokenRefresh(refreshToken: string): Promise<TokenRefreshResponse> {
-    const response = unwrap(await apiClient.post('/auth/refresh', { refresh_token: refreshToken }))
-    return {
-      accessToken: response.access_token || response.accessToken || response.token,
-      refreshToken: response.refresh_token || response.refreshToken || refreshToken,
-      expiresIn: Number(response.expires_in || response.expiresIn || 3600),
+  private async performTokenRefresh(): Promise<TokenRefreshResponse> {
+    // F-01: cookie-based refresh; JS never sees the refresh token.
+    const accessToken = await refreshAccessToken()
+    if (!accessToken) {
+      throw createApiError('没有刷新令牌', 'NO_REFRESH_TOKEN', 401)
     }
+    return { accessToken, refreshToken: '', expiresIn: 3600 }
   }
 
   async getCurrentUser(): Promise<User> {

@@ -1,10 +1,20 @@
 import axios, { AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios'
 import { message } from 'antd'
 
+import {
+  CSRF_HEADERS,
+  clearAccessToken,
+  clearLegacyPersistedTokens,
+  getAccessToken,
+  refreshAccessToken,
+} from '@/lib/auth-token-store'
+
 const API_PREFIX = '/api/v1'
 
 const normalizeBaseURL = (url?: string) => {
-  const baseURL = url || 'http://localhost:8000'
+  // F-02: no baked localhost fallback; empty = same-origin relative
+  // (vite dev proxy / nginx reverse proxy), or VITE_API_BASE_URL.
+  const baseURL = url || import.meta.env.VITE_API_BASE_URL || ''
   return baseURL.replace(/\/api\/v1\/?$/, '').replace(/\/$/, '')
 }
 
@@ -14,36 +24,14 @@ const normalizeEndpoint = (url?: string) => {
   return endpoint.startsWith('/api/') ? endpoint : `${API_PREFIX}${endpoint}`
 }
 
-const getPersistedAuthToken = () => {
-  const legacyToken =
-    localStorage.getItem('auth-access-token') ||
-    localStorage.getItem('auth_token') ||
-    localStorage.getItem('auth-token') ||
-    localStorage.getItem('token')
-  if (legacyToken) return legacyToken
-
-  const authStorage = localStorage.getItem('auth-storage')
-  if (!authStorage) return null
-
-  try {
-    return JSON.parse(authStorage)?.state?.token || null
-  } catch {
-    return null
-  }
-}
+// F-01: access token from memory only; refresh via HttpOnly cookie.
+const getPersistedAuthToken = () => getAccessToken()
 
 const clearAuth = () => {
-  localStorage.removeItem('auth-access-token')
-  localStorage.removeItem('auth-refresh-token')
-  localStorage.removeItem('auth-token-expiry')
+  clearAccessToken()
+  clearLegacyPersistedTokens()
   localStorage.removeItem('auth-user')
-  localStorage.removeItem('auth_token')
-  localStorage.removeItem('auth-token')
-  localStorage.removeItem('token')
-  localStorage.removeItem('refresh-token')
   localStorage.removeItem('auth-storage')
-  localStorage.removeItem('persist:auth')
-  localStorage.removeItem('persist:root')
   sessionStorage.clear()
   window.dispatchEvent(new Event('auth:logout'))
 }
@@ -64,8 +52,10 @@ const getErrorMessage = (data: any, fallback = '请求失败') => {
 const api = axios.create({
   baseURL: normalizeBaseURL(import.meta.env.VITE_API_BASE_URL),
   timeout: 30000,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    ...CSRF_HEADERS,
   },
 })
 
@@ -90,11 +80,23 @@ api.interceptors.request.use(
 
 api.interceptors.response.use(
   (response: AxiosResponse) => response.data,
-  (error: AxiosError<any>) => {
+  async (error: AxiosError<any>) => {
     if (error.response) {
       const { status, data } = error.response
 
       if (status === 401) {
+        // F-01: one silent cookie-refresh retry (not for auth endpoints).
+        const config = error.config as any
+        const url = String(config?.url || '')
+        if (config && !config.__authRetried && !url.includes('/auth/')) {
+          config.__authRetried = true
+          const renewed = await refreshAccessToken()
+          if (renewed) {
+            config.headers = config.headers || {}
+            config.headers.Authorization = `Bearer ${renewed}`
+            return api(config)
+          }
+        }
         clearAuth()
         message.error('登录已过期，请重新登录')
         if (window.location.pathname !== '/login') window.location.href = '/login'
