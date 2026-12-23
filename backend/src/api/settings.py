@@ -12,7 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.database import get_async_session
 from ..models.config import ConfigType, Environment, SystemConfig
 from ..models.user import User
-from ..services.auth_dependencies import get_current_active_user
+from ..services.auth_dependencies import (
+    get_current_active_user,
+    require_any_permission,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -158,19 +161,22 @@ async def update_settings(
     current_user: User = Depends(get_current_active_user),
     session: AsyncSession = Depends(get_async_session),
 ):
-    """Persist system settings."""
+    """Persist system settings (admin / system:settings only, B-02)."""
+    await require_any_permission(
+        session, current_user, "system:settings", "system:config"
+    )
     # 拒绝空请求体（所有字段均使用默认值，等同于无操作）
     incoming = request.model_dump(exclude_unset=True)
     if not incoming:
         raise HTTPException(status_code=422, detail="请求体不能为空")
     config = await _get_settings_config(session)
     existing = _decode_settings(config)
-    incoming = request.model_dump()
 
     if incoming.get("smtpPassword") == MASKED_SECRET:
         incoming["smtpPassword"] = existing.get("smtpPassword", "")
 
-    settings = SystemSettings(**incoming).model_dump()
+    # 部分更新与现有值合并，未提交字段保持原值而非重置为默认值（B-02）。
+    settings = SystemSettings(**{**existing, **incoming}).model_dump()
     await _save_settings(session, settings, current_user, config)
     return {"message": "设置已保存", "settings": _mask_secret(settings)}
 
@@ -180,7 +186,10 @@ async def reset_settings(
     current_user: User = Depends(get_current_active_user),
     session: AsyncSession = Depends(get_async_session),
 ):
-    """Reset system settings to defaults."""
+    """Reset system settings to defaults (admin / system:settings only)."""
+    await require_any_permission(
+        session, current_user, "system:settings", "system:config"
+    )
     config = await _get_settings_config(session)
     settings = _default_settings()
     try:

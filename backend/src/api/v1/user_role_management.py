@@ -27,12 +27,22 @@ from ...schemas.user_role_management import (
     RoleCreateRequest,
     RoleUpdateRequest,
 )
-from ...services.auth_dependencies import get_current_active_user, get_current_user
+from ...services.auth_dependencies import (
+    get_current_active_user,
+    get_current_user,
+    require_any_permission,
+)
 from ...services.permission import PermissionService
 from ...utils.error_responses import bad_request_error, forbidden_error, not_found_error
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/user-role-management", tags=["用户角色权限管理"])
+
+
+async def _require_self_or_permission(db, current_user, user_id: int, *codes: str):
+    """本人可查自己的角色/权限；查他人需对应管理权限（B-05）。"""
+    if current_user.id != user_id:
+        await require_any_permission(db, current_user, *codes)
 
 
 async def get_user_role_manager(
@@ -57,8 +67,10 @@ async def assign_role_to_user(
     reason: Optional[str] = Body(None, description="分配原因"),
     current_user: User = Depends(get_current_active_user),
     role_manager: UserRoleManager = Depends(get_user_role_manager),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """为用户分配角色"""
+    await require_any_permission(db, current_user, "user:assign_role", "user:edit")
     try:
         success, error = await role_manager.assign_role_to_user(
             user_id=user_id, role_id=role_id, assigned_by=current_user.id, reason=reason
@@ -94,8 +106,10 @@ async def revoke_role_from_user(
     reason: Optional[str] = Body(None, description="撤销原因"),
     current_user: User = Depends(get_current_active_user),
     role_manager: UserRoleManager = Depends(get_user_role_manager),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """撤销用户角色"""
+    await require_any_permission(db, current_user, "user:assign_role", "user:edit")
     try:
         success, error = await role_manager.revoke_role_from_user(
             user_id=user_id, role_id=role_id, revoked_by=current_user.id, reason=reason
@@ -126,9 +140,15 @@ async def revoke_role_from_user(
 
 @router.get("/users/{user_id}/roles")
 async def get_user_roles(
-    user_id: int, role_manager: UserRoleManager = Depends(get_user_role_manager)
+    user_id: int,
+    role_manager: UserRoleManager = Depends(get_user_role_manager),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """获取用户的所有角色"""
+    await _require_self_or_permission(
+        db, current_user, user_id, "user:view", "role:view"
+    )
     try:
         roles = await role_manager.get_user_roles(user_id)
 
@@ -160,9 +180,15 @@ async def get_user_roles(
 
 @router.get("/users/{user_id}/permissions")
 async def get_user_permissions(
-    user_id: int, role_manager: UserRoleManager = Depends(get_user_role_manager)
+    user_id: int,
+    role_manager: UserRoleManager = Depends(get_user_role_manager),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """获取用户的所有权限"""
+    await _require_self_or_permission(
+        db, current_user, user_id, "permission:view", "user:view"
+    )
     try:
         permissions = await role_manager.get_user_permissions(user_id)
 
@@ -184,9 +210,15 @@ async def get_user_permissions(
 
 @router.get("/users/{user_id}/data-scope")
 async def get_user_data_scope(
-    user_id: int, role_manager: UserRoleManager = Depends(get_user_role_manager)
+    user_id: int,
+    role_manager: UserRoleManager = Depends(get_user_role_manager),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """获取用户的数据权限范围"""
+    await _require_self_or_permission(
+        db, current_user, user_id, "user:view", "permission:view"
+    )
     try:
         data_scope = await role_manager.get_user_data_scope(user_id)
 
@@ -205,8 +237,10 @@ async def batch_assign_roles(
     request: BatchRoleAssignmentRequest,
     current_user: User = Depends(get_current_active_user),
     role_manager: UserRoleManager = Depends(get_user_role_manager),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """批量分配角色"""
+    await require_any_permission(db, current_user, "user:assign_role", "user:edit")
     try:
         results = await role_manager.batch_assign_roles(
             user_ids=request.user_ids,
@@ -233,8 +267,11 @@ async def get_roles(
     is_system_role: Optional[bool] = Query(None, description="是否系统角色"),
     is_active: Optional[bool] = Query(None, description="是否激活"),
     permission_service: PermissionService = Depends(get_permission_service),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """获取角色列表"""
+    await require_any_permission(db, current_user, "role:view")
     try:
         roles, total = await permission_service.get_roles(
             page=page,
@@ -285,8 +322,10 @@ async def create_role(
     request: RoleCreateRequest,
     current_user: User = Depends(get_current_active_user),
     permission_service: PermissionService = Depends(get_permission_service),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """创建角色"""
+    await require_any_permission(db, current_user, "role:create")
     try:
         role, error = await permission_service.create_role(
             name=request.name,
@@ -332,6 +371,7 @@ async def update_role(
     db: AsyncSession = Depends(get_async_session),
 ):
     """更新角色"""
+    await require_any_permission(db, current_user, "role:edit")
     try:
         # 校验角色是否存在，避免对不存在的资源操作返回 500
         role = (
@@ -386,6 +426,7 @@ async def delete_role(
     db: AsyncSession = Depends(get_async_session),
 ):
     """删除角色"""
+    await require_any_permission(db, current_user, "role:delete")
     try:
         # 校验角色是否存在，避免对不存在的资源操作返回 500
         role = (
@@ -416,9 +457,13 @@ async def delete_role(
 
 @router.get("/roles/{role_id}/hierarchy")
 async def get_role_hierarchy(
-    role_id: int, role_manager: UserRoleManager = Depends(get_user_role_manager)
+    role_id: int,
+    role_manager: UserRoleManager = Depends(get_user_role_manager),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """获取角色层级关系"""
+    await require_any_permission(db, current_user, "role:view")
     try:
         hierarchy = await role_manager.get_role_hierarchy(role_id)
 
@@ -439,8 +484,11 @@ async def get_permissions(
     search: Optional[str] = Query(None, description="搜索关键词"),
     module: Optional[str] = Query(None, description="权限模块"),
     permission_service: PermissionService = Depends(get_permission_service),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """获取权限列表"""
+    await require_any_permission(db, current_user, "permission:view")
     try:
         permissions, total = await permission_service.get_permissions(
             page=page, size=size, search=search, module=module
@@ -487,8 +535,11 @@ async def get_permissions(
 @router.get("/permissions/modules")
 async def get_permission_modules(
     permission_service: PermissionService = Depends(get_permission_service),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """获取权限模块列表"""
+    await require_any_permission(db, current_user, "permission:view")
     try:
         modules = await permission_service.get_permission_modules()
 
@@ -508,8 +559,10 @@ async def create_permission(
     request: PermissionCreateRequest,
     current_user: User = Depends(get_current_active_user),
     permission_service: PermissionService = Depends(get_permission_service),
+    db: AsyncSession = Depends(get_async_session),
 ):
     """创建权限"""
+    await require_any_permission(db, current_user, "permission:create")
     try:
         permission, error = permission_service.create_permission(
             name=request.name,

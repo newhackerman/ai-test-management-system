@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..api.auth import get_current_user
 from ..core.database import get_async_session
+from ..services.auth_dependencies import require_any_permission
 
 router = APIRouter(tags=["角色管理"])
 
@@ -40,7 +41,10 @@ def _display_role_name(code: str, name: str) -> str:
 
 
 def _serialize_dt(value: Any) -> Optional[str]:
-    return value.isoformat() if value else None
+    if not value:
+        return None
+    # Raw SQL returns datetime on MySQL but str on SQLite.
+    return value if isinstance(value, str) else value.isoformat()
 
 
 def _row_to_role(row: Any) -> Dict[str, Any]:
@@ -221,6 +225,7 @@ async def get_roles(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:view")
     if limit is not None:
         size = limit
     if skip is not None:
@@ -293,6 +298,7 @@ async def get_all_roles(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:view")
     result = await db.execute(text("""
             SELECT r.id, r.name, r.code, r.description, r.is_system_role, r.is_active,
                    r.priority, r.sort_order, r.created_at, r.updated_at,
@@ -312,6 +318,7 @@ async def get_system_roles(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:view")
     result = await db.execute(text("""
             SELECT r.id, r.name, r.code, r.description, r.is_system_role, r.is_active,
                    r.priority, r.sort_order, r.created_at, r.updated_at,
@@ -340,6 +347,7 @@ async def get_role_stats(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:view")
     result = await db.execute(text("""
             SELECT
                 COUNT(*) AS total_roles,
@@ -381,6 +389,14 @@ async def get_permission_catalog(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(
+        db,
+        current_user,
+        "permission:view",
+        "role:view",
+        "role:edit",
+        "role:assign_permission",
+    )
     result = await db.execute(text("""
             SELECT id, code, name, description, module, permission_type AS type,
                    resource, action,
@@ -405,6 +421,7 @@ async def get_role(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:view")
     role = await _load_role_detail(db, role_id)
     return {"success": True, "data": role, **role}
 
@@ -415,6 +432,7 @@ async def create_role(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:create")
     name = str(role_data.get("name", "")).strip()
     code = str(role_data.get("code", "")).strip().upper()
     description = role_data.get("description") or ""
@@ -482,6 +500,7 @@ async def update_role(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:edit")
     existing = await _ensure_role_exists(db, role_id)
     fields: Dict[str, Any] = {
         "role_id": role_id,
@@ -535,6 +554,7 @@ async def delete_role(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:delete")
     role = await _ensure_role_exists(db, role_id)
     if role["is_system_role"]:
         raise HTTPException(
@@ -562,6 +582,7 @@ async def activate_role(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:edit")
     await _ensure_role_exists(db, role_id)
     await db.execute(
         text(
@@ -579,6 +600,7 @@ async def deactivate_role(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:edit")
     role = await _ensure_role_exists(db, role_id)
     if role["code"] == "SUPER_ADMIN":
         raise HTTPException(
@@ -601,6 +623,7 @@ async def get_role_permissions(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:view")
     await _ensure_role_exists(db, role_id)
     permissions = await _get_role_permissions(db, role_id)
     return {
@@ -619,6 +642,7 @@ async def assign_permissions_to_role(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:assign_permission")
     await _ensure_role_exists(db, role_id)
     permission_ids = _normalize_permission_ids(payload)
     await _replace_role_permissions(
@@ -641,6 +665,7 @@ async def remove_permission_from_role(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "role:assign_permission")
     await _ensure_role_exists(db, role_id)
     await db.execute(
         text(
@@ -660,6 +685,7 @@ async def get_role_users(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    await require_any_permission(db, current_user, "user:view")
     await _ensure_role_exists(db, role_id)
     offset = (page - 1) * size
 
