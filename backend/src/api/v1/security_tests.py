@@ -10,9 +10,7 @@
 
 import json
 import logging
-import ssl
 import urllib.parse
-import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path as FilePath
@@ -45,6 +43,7 @@ from ...services.auth_dependencies import (
     user_has_any_permission_sync,
 )
 from ...services.test_tools_integration_service import TestToolsIntegrationService
+from ...utils.url_guard import open_public_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/security-tests", tags=["安全测试管理"])
@@ -117,11 +116,11 @@ def _scan_target(url: str, categories: List[str]) -> Dict[str, Any]:
     status_code = None
     error = None
     try:
-        request = urllib.request.Request(
-            url, headers={"User-Agent": "AI-Test-Management-Security-Scan/1.0"}
-        )
-        with urllib.request.urlopen(
-            request, timeout=8, context=ssl.create_default_context()
+        # B-03: SSRF 校验 + IP 固定 + 重定向逐跳复检，内网目标直接拒绝
+        with open_public_url(
+            url,
+            timeout=8,
+            headers={"User-Agent": "AI-Test-Management-Security-Scan/1.0"},
         ) as response:
             status_code = response.status
             headers = {key.lower(): value for key, value in response.headers.items()}

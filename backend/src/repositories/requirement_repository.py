@@ -8,6 +8,7 @@
 - 需求依赖关系管理
 """
 
+import json
 from abc import abstractmethod
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -275,8 +276,14 @@ class RequirementRepository(BaseRepository[Requirement], IRequirementRepository)
         # 标签筛选
         if "tags" in search_params and search_params["tags"]:
             # 使用JSON查询功能
-            for tag in search_params["tags"]:
-                conditions.append(text(f"JSON_CONTAINS(tags, '\"{tag}\"')"))
+            for idx, tag in enumerate(search_params["tags"]):
+                # B-04: 参数绑定，tag 值永不进入 SQL 语法层；多标签仍为 AND
+                param = f"tag_{idx}"
+                conditions.append(
+                    text(f"JSON_CONTAINS(tags, :{param})").bindparams(
+                        **{param: json.dumps(tag, ensure_ascii=False)}
+                    )
+                )
 
         # 应用查询条件
         if conditions:

@@ -50,6 +50,16 @@ async def get_roles(
             where_conditions.append("is_active = 0")
 
         where_clause = " AND ".join(where_conditions) if where_conditions else "1=1"
+        # B-04 审计：sort_by 为用户输入，ORDER BY 标识符不能参数绑定，白名单映射
+        sort_column = {
+            "id": "id",
+            "name": "name",
+            "code": "code",
+            "is_active": "is_active",
+            "sort_order": "sort_order",
+            "created_at": "created_at",
+            "updated_at": "updated_at",
+        }.get(sort_by or "", "created_at")
 
         # 查询角色列表
         query = f"""
@@ -57,7 +67,7 @@ async def get_roles(
                created_at, updated_at, sort_order
         FROM roles
         WHERE {where_clause}
-        ORDER BY {sort_by} {'DESC' if sort_order == 'desc' else 'ASC'}
+        ORDER BY {sort_column} {'DESC' if sort_order == 'desc' else 'ASC'}
         LIMIT :limit OFFSET :offset
         """
 

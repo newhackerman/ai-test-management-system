@@ -299,8 +299,8 @@ class DatabaseOptimizer:
                         index_length,
                         data_free
                     FROM information_schema.tables 
-                    WHERE table_schema = DATABASE() AND table_name = '{table}'
-                """))
+                    WHERE table_schema = DATABASE() AND table_name = :table_name
+                """).bindparams(table_name=table))
 
                 stats = result.fetchone()
                 if stats:
@@ -666,7 +666,15 @@ class QueryOptimizer:
         """分析查询执行计划"""
         try:
             # 获取查询执行计划
-            explain_result = await self.db.execute(text(f"EXPLAIN FORMAT=JSON {query}"))
+            # B-04 审计：query 来自慢查询日志、整条语句无法参数绑定；
+            # 只允许单条 SELECT 进入 EXPLAIN，拒绝多语句/写语句。
+            normalized = query.strip().rstrip(";").strip()
+            if ";" in normalized or not normalized.lower().startswith("select"):
+                logger.warning("拒绝非单条 SELECT 的 EXPLAIN 请求")
+                return {}
+            explain_result = await self.db.execute(
+                text(f"EXPLAIN FORMAT=JSON {normalized}")
+            )
             plan_data = explain_result.fetchone()[0]
 
             import json
@@ -815,9 +823,9 @@ class QueryOptimizer:
                     EXTRA
                 FROM information_schema.COLUMNS 
                 WHERE TABLE_SCHEMA = DATABASE() 
-                    AND TABLE_NAME = '{table_name}'
+                    AND TABLE_NAME = :table_name
                 ORDER BY ORDINAL_POSITION
-            """))
+            """).bindparams(table_name=table_name))
 
             columns = result.fetchall()
             suggestions = []

@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set
 
@@ -137,6 +138,21 @@ ACTIVITY_MODULES = {
 }
 
 
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _safe_identifier(name: str) -> str:
+    """B-04 审计：表名/列名不能参数绑定，只允许普通标识符。
+
+    DashboardQuery 的 where/expression/select_sql 只由本模块内部
+    字面量调用（值走 params 绑定），标识符在此再做白名单校验，
+    防止未来调用方把用户输入传进来。
+    """
+    if not _IDENTIFIER_RE.match(name or ""):
+        raise ValueError(f"非法 SQL 标识符: {name!r}")
+    return name
+
+
 class DashboardQuery:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -163,7 +179,7 @@ class DashboardQuery:
             self._record_source(table_name, False, "表不存在")
             return 0
 
-        sql = f"SELECT COUNT(*) AS count FROM `{table_name}` {where}"
+        sql = f"SELECT COUNT(*) AS count FROM `{_safe_identifier(table_name)}` {where}"
         try:
             result = await self.session.execute(text(sql), params or {})
             self._record_source(table_name, True)
@@ -184,7 +200,7 @@ class DashboardQuery:
             self._record_source(table_name, False, "表不存在")
             return 0
 
-        sql = f"SELECT {expression} AS value FROM `{table_name}` {where}"
+        sql = f"SELECT {expression} AS value FROM `{_safe_identifier(table_name)}` {where}"
         try:
             result = await self.session.execute(text(sql), params or {})
             self._record_source(table_name, True)
@@ -207,10 +223,11 @@ class DashboardQuery:
             self._record_source(table_name, False, "表不存在")
             return []
 
+        column = _safe_identifier(column_name)
         sql = (
-            f"SELECT `{column_name}` AS name, COUNT(*) AS count "
-            f"FROM `{table_name}` {where} "
-            f"GROUP BY `{column_name}` ORDER BY count DESC LIMIT {limit}"
+            f"SELECT `{column}` AS name, COUNT(*) AS count "
+            f"FROM `{_safe_identifier(table_name)}` {where} "
+            f"GROUP BY `{column}` ORDER BY count DESC LIMIT {int(limit)}"
         )
         try:
             result = await self.session.execute(text(sql), params or {})
@@ -242,8 +259,8 @@ class DashboardQuery:
             return []
 
         sql = (
-            f"SELECT {select_sql} FROM `{table_name}` {where} "
-            f"ORDER BY `{timestamp_column}` DESC LIMIT {limit}"
+            f"SELECT {select_sql} FROM `{_safe_identifier(table_name)}` {where} "
+            f"ORDER BY `{_safe_identifier(timestamp_column)}` DESC LIMIT {int(limit)}"
         )
         try:
             result = await self.session.execute(text(sql))

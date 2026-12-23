@@ -11,7 +11,6 @@
 import json
 import logging
 import time
-import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path as FilePath
@@ -44,6 +43,7 @@ from ...services.auth_dependencies import (
     user_has_any_permission_sync,
 )
 from ...services.test_tools_integration_service import TestToolsIntegrationService
+from ...utils.url_guard import open_public_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/performance-tests", tags=["性能测试管理"])
@@ -115,10 +115,12 @@ def _scope_tests_to_owner(db, current_user, tests):
 def _probe_url(url: str) -> Dict[str, Any]:
     started = time.perf_counter()
     try:
-        request = urllib.request.Request(
-            url, headers={"User-Agent": "AI-Test-Management-Performance-Probe/1.0"}
-        )
-        with urllib.request.urlopen(request, timeout=5) as response:
+        # B-03: SSRF 校验 + IP 固定 + 重定向逐跳复检，内网目标直接拒绝
+        with open_public_url(
+            url,
+            timeout=5,
+            headers={"User-Agent": "AI-Test-Management-Performance-Probe/1.0"},
+        ) as response:
             response.read(1024)
             status_code = response.status
         elapsed_ms = round((time.perf_counter() - started) * 1000, 2)

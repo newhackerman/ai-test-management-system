@@ -19,6 +19,12 @@ from typing import Any, Dict, List, Optional
 
 import aiohttp
 
+from ..utils.url_guard import (
+    UnsafeUrlError,
+    pinned_aiohttp_connector,
+    resolve_public_url,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -48,6 +54,13 @@ class WebhookService:
     ) -> bool:
         """发送Webhook"""
         try:
+            # 0. SSRF 校验（B-03）：私网/回环/元数据地址直接拒绝，不进重试
+            try:
+                resolve_public_url(url)
+            except UnsafeUrlError as e:
+                logger.warning(f"Webhook URL 被 SSRF 校验拒绝: {url} ({e})")
+                return False
+
             # 1. 准备请求数据
             payload = json.dumps(data, ensure_ascii=False, default=str)
 
@@ -157,23 +170,53 @@ class WebhookService:
     async def _send_request(
         self, url: str, payload: str, headers: Dict[str, str]
     ) -> bool:
-        """发送HTTP请求"""
+        """发送HTTP请求（SSRF 校验 + IP 固定 + 重定向逐跳复检，B-03）"""
+        from urllib.parse import urljoin
+
         try:
             timeout = aiohttp.ClientTimeout(total=self.config.timeout)
+            current_url = url
+            method = "POST"
+            body: Optional[str] = payload
 
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(url, data=payload, headers=headers) as response:
-                    # 检查响应状态
-                    if 200 <= response.status < 300:
-                        logger.debug(f"Webhook响应成功: {response.status}")
-                        return True
-                    else:
+            for _hop in range(6):
+                # 每跳都重新校验并固定到已校验 IP，防 DNS rebinding
+                # 与公开 URL 302 跳进内网。
+                validated_url, ips = resolve_public_url(current_url)
+                connector = pinned_aiohttp_connector(validated_url, ips)
+                async with aiohttp.ClientSession(
+                    timeout=timeout, connector=connector
+                ) as session:
+                    async with session.request(
+                        method,
+                        validated_url,
+                        data=body,
+                        headers=headers,
+                        allow_redirects=False,
+                    ) as response:
+                        if response.status in (301, 302, 303, 307, 308):
+                            location = response.headers.get("Location")
+                            if location:
+                                await response.read()
+                                current_url = urljoin(validated_url, location)
+                                if response.status == 303:
+                                    method, body = "GET", None
+                                continue
+                        if 200 <= response.status < 300:
+                            logger.debug(f"Webhook响应成功: {response.status}")
+                            return True
                         response_text = await response.text()
                         logger.warning(
                             f"Webhook响应失败: {response.status}, {response_text}"
                         )
                         return False
 
+            logger.warning(f"Webhook重定向次数过多: {url}")
+            return False
+
+        except UnsafeUrlError as e:
+            logger.warning(f"Webhook URL 被 SSRF 校验拒绝: {url} ({e})")
+            return False
         except asyncio.TimeoutError:
             logger.error(f"Webhook请求超时: {url}")
             return False
